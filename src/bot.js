@@ -19,6 +19,7 @@ fs.mkdirSync(path.dirname(path.resolve(DATABASE_PATH)), { recursive: true });
 const db = new Database(DATABASE_PATH);
 db.pragma("journal_mode = WAL");
 db.pragma("foreign_keys = ON");
+
 db.exec(\`
   CREATE TABLE IF NOT EXISTS users (
     telegram_id TEXT PRIMARY KEY,
@@ -27,152 +28,173 @@ db.exec(\`
     referred_by TEXT,
     joined_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
-  CREATE TABLE IF NOT EXISTS referral_codes (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    owner_id TEXT NOT NULL UNIQUE,
-    code TEXT NOT NULL UNIQUE,
-    status TEXT NOT NULL DEFAULT 'waiting',
-    assigned_to TEXT UNIQUE,
-    submitted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    redeemed_reported_at TEXT
-  );
-  CREATE TABLE IF NOT EXISTS redemption_claims (
+  CREATE TABLE IF NOT EXISTS topup_requests (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     telegram_id TEXT NOT NULL,
-    referral_code TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'pending',
-    submitted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    reviewed_at TEXT,
-    reviewed_by TEXT,
-    note TEXT,
+    invite_code TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'submitted'
+      CHECK(status IN ('submitted', 'checking', 'completed', 'rejected', 'cancelled')),
+    admin_note TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (telegram_id) REFERENCES users(telegram_id)
   );
+  CREATE INDEX IF NOT EXISTS idx_topup_user_created
+    ON topup_requests(telegram_id, id DESC);
+  CREATE INDEX IF NOT EXISTS idx_topup_status_created
+    ON topup_requests(status, id DESC);
 \`);
 
-const upsertUser = db.prepare(\`
-  INSERT INTO users (telegram_id, username, first_name, referred_by)
-  VALUES (@telegram_id, @username, @first_name, @referred_by)
-  ON CONFLICT(telegram_id) DO UPDATE SET username = excluded.username, first_name = excluded.first_name
-\`);
-const getUser = db.prepare("SELECT * FROM users WHERE telegram_id = ?");
-const getMyCode = db.prepare("SELECT * FROM referral_codes WHERE owner_id = ?");
-const getCodeForMe = db.prepare("SELECT * FROM referral_codes WHERE assigned_to = ?");
+const upsertUser = db.prepare(
+  "INSERT INTO users (telegram_id, username, first_name) VALUES (@telegram_id, @username, @first_name) " +
+  "ON CONFLICT(telegram_id) DO UPDATE SET username = excluded.username, first_name = excluded.first_name"
+);
+const getLatestRequest = db.prepare(
+  "SELECT * FROM topup_requests WHERE telegram_id = ? ORDER BY id DESC LIMIT 1"
+);
+const getActiveRequest = db.prepare(
+  "SELECT * FROM topup_requests WHERE telegram_id = ? AND status IN ('submitted', 'checking') ORDER BY id DESC LIMIT 1"
+);
 const bot = new Telegraf(BOT_TOKEN);
 
 function isAdmin(ctx) {
   return ADMIN_IDS.has(String(ctx.from?.id || ""));
 }
+
 function keyboard() {
   return Markup.keyboard([
-    ["➕ Submit my referral code", "🔗 Open Muse AI"],
-    ["📊 My referral status", "ℹ️ Help"]
+    ["➕ Submit invite code", "📊 My request status"],
+    ["🔗 Open Muse AI", "ℹ️ Help"]
   ]).resize();
 }
+
 function ensureUser(ctx) {
-  const id = String(ctx.from.id);
-  if (!getUser.get(id)) {
-    upsertUser.run({
-      telegram_id: id,
-      username: ctx.from.username || null,
-      first_name: ctx.from.first_name || null,
-      referred_by: null
-    });
-  } else {
-    upsertUser.run({
-      telegram_id: id,
-      username: ctx.from.username || null,
-      first_name: ctx.from.first_name || null,
-      referred_by: null
-    });
-  }
+  upsertUser.run({
+    telegram_id: String(ctx.from.id),
+    username: ctx.from.username || null,
+    first_name: ctx.from.first_name || null
+  });
 }
+
 function helpText() {
   return [
-    "Muse Referral Exchange",
+    "Muse Token Top-Up Request Bot",
     "",
-    "Submit your own Muse referral code. The bot will match it with another participant's code and privately send each person the other's code.",
+    "Submit your Muse invite/referral code or invite link to create a top-up request.",
+    "The bot records your request and shows its status. An admin may review it and update the status.",
     "",
-    "Commands:",
-    "/addcode YOUR_CODE — submit your referral code",
-    "/status — see your match and redemption report",
-    "/confirm — report that you redeemed the code you received",
+    "User commands:",
+    "/topup YOUR_CODE_OR_LINK — submit a request",
+    "/status — view your latest request",
+    "/cancel — cancel your latest request while it is still submitted",
     "/help — show this help",
     "",
-    "You must redeem codes yourself in your own Muse account. This bot cannot create Muse tokens, access accounts, or verify Muse rewards. Only participate if this kind of code exchange is allowed by Muse's current terms."
-  ].join("\\n");
+    "Important: this bot does not currently connect to Muse's account or reward systems. It cannot create tokens, redeem codes, or verify a Muse reward automatically. A status marked completed means an admin updated this bot record; it is not independent confirmation from Muse.",
+    "Never send your Muse password, OTP, session cookie, or account access token."
+  ].join("\n");
 }
-async function sendStatus(ctx) {
-  const id = String(ctx.from.id);
-  const own = getMyCode.get(id);
-  const received = getCodeForMe.get(id);
-  const lines = ["Your referral exchange status:"];
-  if (own) {
-    lines.push("Your submitted code: " + own.code);
-    lines.push("Your code status: " + (own.status === "waiting" ? "Waiting for a match" : own.status === "assigned" ? "Sent to another participant" : own.status));
-  } else {
-    lines.push("You have not submitted a referral code. Use /addcode YOUR_CODE.");
+
+function validInviteInput(value) {
+  const input = String(value || "").trim();
+  if (input.length < 4 || input.length > 300) return false;
+  if (/^https?:\/\//i.test(input)) {
+    try {
+      const parsed = new URL(input);
+      return ["muse.ai", "www.muse.ai"].includes(parsed.hostname.toLowerCase());
+    } catch {
+      return false;
+    }
   }
-  if (received) {
-    lines.push("Code received from your match: " + received.code);
-    lines.push("Redemption report: " + (received.redeemed_reported_at ? "You reported it redeemed" : "Not yet reported"));
-  } else {
-    lines.push("No partner code has been assigned to you yet.");
-  }
-  lines.push("", "These are participant-reported bot records, not Muse verification.");
-  await ctx.reply(lines.join("\\n"));
+  return /^[A-Za-z0-9_-]{4,100}$/.test(input);
 }
-async function submitCode(ctx, codeArg) {
+
+async function submitTopup(ctx, rawInput) {
   ensureUser(ctx);
   const userId = String(ctx.from.id);
-  const code = String(codeArg || "").trim();
-  if (!/^[A-Za-z0-9_-]{4,40}$/.test(code)) {
-    return ctx.reply("Please send a valid-looking code (4–40 letters, numbers, _ or -). Example: /addcode ABC12345");
-  }
-  const existing = getMyCode.get(userId);
-  if (existing) {
-    return ctx.reply("You have already submitted a code. Current status: " + existing.status + ". Use /status to check it. Contact an admin if you entered it incorrectly.");
-  }
-  const duplicate = db.prepare("SELECT owner_id FROM referral_codes WHERE lower(code) = lower(?)").get(code);
-  if (duplicate) {
-    return ctx.reply("That code has already been submitted. Please submit your own unique Muse referral code.");
-  }
+  const inviteInput = String(rawInput || "").trim();
 
-  const waiting = db.prepare("SELECT * FROM referral_codes WHERE status = 'waiting' AND owner_id <> ? ORDER BY id ASC LIMIT 1").get(userId);
-  if (!waiting) {
-    db.prepare("INSERT INTO referral_codes (owner_id, code) VALUES (?, ?)").run(userId, code);
-    return ctx.reply("Your referral code is saved and waiting for another participant. When someone joins the exchange, the bot will match you and send each of you the other's code. Use /status to check.", keyboard());
-  }
-
-  const pair = db.transaction(() => {
-    db.prepare("INSERT INTO referral_codes (owner_id, code, status, assigned_to) VALUES (?, ?, 'assigned', ?)").run(userId, code, waiting.owner_id);
-    db.prepare("UPDATE referral_codes SET status = 'assigned', assigned_to = ? WHERE id = ? AND status = 'waiting'").run(userId, waiting.id);
-  });
-  pair();
-
-  await ctx.reply("Match found! Here is the other participant's Muse referral code:\\n\\n" + waiting.code + "\\n\\nOpen Muse AI and redeem it yourself if eligible. Then send /confirm. Your code has also been sent to your match.", keyboard());
-  try {
-    await ctx.telegram.sendMessage(
-      waiting.owner_id,
-      "A participant has been matched with you. Their Muse referral code is:\\n\\n" + code +
-      "\\n\\nRedeem it yourself in Muse AI if eligible, then send /confirm in this bot. Use /status to check your exchange."
+  if (!validInviteInput(inviteInput)) {
+    return ctx.reply(
+      "Please send a valid-looking Muse invite code or a link hosted on muse.ai.\nExample: /topup ABC12345",
+      keyboard()
     );
-  } catch (error) {
-    console.warn("Could not deliver matched code to user", waiting.owner_id, error.message);
-    await ctx.reply("Your match was created, but Telegram could not deliver the reciprocal message. Ask your match to open this bot and send /status.");
+  }
+
+  const active = getActiveRequest.get(userId);
+  if (active) {
+    return ctx.reply(
+      "You already have an active request (#" + active.id + ") with status: " + active.status +
+      ". Wait for it to be reviewed or use /cancel while it is still submitted.",
+      keyboard()
+    );
+  }
+
+  const result = db.prepare(
+    "INSERT INTO topup_requests (telegram_id, invite_code) VALUES (?, ?)"
+  ).run(userId, inviteInput);
+  const requestId = Number(result.lastInsertRowid);
+
+  await ctx.reply(
+    "Your request has been submitted successfully.\n\n" +
+    "Request ID: #" + requestId +
+    "\nStatus: Submitted\n\n" +
+    "An admin can review the request. Use /status to check updates. " +
+    "This is a request record only; token delivery is not automatic or guaranteed.",
+    keyboard()
+  );
+
+  for (const adminId of ADMIN_IDS) {
+    try {
+      await ctx.telegram.sendMessage(
+        adminId,
+        "New Muse top-up request #" + requestId +
+        "\nUser ID: " + userId +
+        "\nInvite code/link: " + inviteInput +
+        "\n\nReview with /orders, then update using /setstatus " + requestId +
+        " checking|completed|rejected [note]"
+      );
+    } catch (error) {
+      console.warn("Could not notify admin", adminId, error.message);
+    }
   }
 }
-async function confirmReceived(ctx) {
-  const userId = String(ctx.from.id);
-  const received = getCodeForMe.get(userId);
-  if (!received) return ctx.reply("You do not have a matched code yet. Submit your code with /addcode YOUR_CODE first.");
-  if (received.redeemed_reported_at) return ctx.reply("You have already reported this code as redeemed. Use /status to view it.");
-  db.prepare("UPDATE referral_codes SET redeemed_reported_at = CURRENT_TIMESTAMP WHERE id = ?").run(received.id);
-  await ctx.reply("Thanks! Your redemption report has been recorded. This is self-reported and does not confirm a Muse reward.");
-  try {
-    await ctx.telegram.sendMessage(received.owner_id, "Your matched participant reports redeeming your referral code. This is a self-reported status, not Muse verification.");
-  } catch (error) {
-    console.warn("Could not notify code owner:", error.message);
+
+async function showStatus(ctx) {
+  ensureUser(ctx);
+  const request = getLatestRequest.get(String(ctx.from.id));
+  if (!request) {
+    return ctx.reply("You have no top-up requests yet. Tap Submit invite code or use /topup YOUR_CODE_OR_LINK.");
   }
+
+  const statusLabels = {
+    submitted: "Submitted — waiting for review",
+    checking: "Checking — under admin review",
+    completed: "Marked completed by admin",
+    rejected: "Rejected by admin",
+    cancelled: "Cancelled"
+  };
+  const lines = [
+    "Your latest request",
+    "Request ID: #" + request.id,
+    "Status: " + (statusLabels[request.status] || request.status),
+    "Submitted: " + request.created_at
+  ];
+  if (request.admin_note) lines.push("Admin note: " + request.admin_note);
+  lines.push("", "This status is stored by this bot and is not live verification from Muse.");
+  await ctx.reply(lines.join("\n"), keyboard());
+}
+
+async function cancelLatest(ctx) {
+  const userId = String(ctx.from.id);
+  const request = getLatestRequest.get(userId);
+  if (!request) return ctx.reply("You have no request to cancel.");
+  if (request.status !== "submitted") {
+    return ctx.reply("Only a request with Submitted status can be cancelled. Your latest request is " + request.status + ".");
+  }
+  db.prepare(
+    "UPDATE topup_requests SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND telegram_id = ?"
+  ).run(request.id, userId);
+  return ctx.reply("Request #" + request.id + " has been cancelled.");
 }
 
 bot.start(async (ctx) => {
@@ -180,31 +202,104 @@ bot.start(async (ctx) => {
   await ctx.reply(helpText(), keyboard());
 });
 bot.command("help", (ctx) => ctx.reply(helpText(), keyboard()));
-bot.command("addcode", (ctx) => submitCode(ctx, ctx.message.text.replace(/^\\/addcode\\s*/i, "")));
-bot.command("submitcode", (ctx) => submitCode(ctx, ctx.message.text.replace(/^\\/submitcode\\s*/i, "")));
-bot.command("status", sendStatus);
-bot.command("confirm", confirmReceived);
+bot.command("topup", (ctx) => {
+  const input = ctx.message.text.replace(/^\/topup(?:@\w+)?\s*/i, "");
+  return submitTopup(ctx, input);
+});
+bot.command("submit", (ctx) => {
+  const input = ctx.message.text.replace(/^\/submit(?:@\w+)?\s*/i, "");
+  return submitTopup(ctx, input);
+});
+bot.command("status", showStatus);
+bot.command("cancel", cancelLatest);
+
+bot.command("orders", async (ctx) => {
+  if (!isAdmin(ctx)) return ctx.reply("Admin only.");
+  const status = (ctx.message.text.split(/\s+/)[1] || "").toLowerCase();
+  const allowed = ["submitted", "checking", "completed", "rejected", "cancelled"];
+  if (status && !allowed.includes(status)) {
+    return ctx.reply("Usage: /orders [submitted|checking|completed|rejected|cancelled]");
+  }
+  const rows = status
+    ? db.prepare("SELECT id, telegram_id, invite_code, status, created_at FROM topup_requests WHERE status = ? ORDER BY id DESC LIMIT 30").all(status)
+    : db.prepare("SELECT id, telegram_id, invite_code, status, created_at FROM topup_requests ORDER BY id DESC LIMIT 30").all();
+  if (!rows.length) return ctx.reply("No requests found.");
+  const message = rows.map((row) =>
+    "#" + row.id + " | " + row.status +
+    "\nUser: " + row.telegram_id +
+    "\nCode/link: " + row.invite_code +
+    "\nDate: " + row.created_at
+  ).join("\n\n");
+  await ctx.reply(message);
+});
+
+bot.command("setstatus", async (ctx) => {
+  if (!isAdmin(ctx)) return ctx.reply("Admin only.");
+  const parts = ctx.message.text.split(/\s+/);
+  const requestId = Number(parts[1]);
+  const status = String(parts[2] || "").toLowerCase();
+  const note = parts.slice(3).join(" ").trim();
+  if (!Number.isInteger(requestId) || requestId < 1 ||
+      !["checking", "completed", "rejected"].includes(status)) {
+    return ctx.reply(
+      "Usage: /setstatus REQUEST_ID checking|completed|rejected [optional note]\n" +
+      "Example: /setstatus 12 checking Reviewing invite code"
+    );
+  }
+
+  const request = db.prepare("SELECT * FROM topup_requests WHERE id = ?").get(requestId);
+  if (!request) return ctx.reply("Request #" + requestId + " was not found.");
+  db.prepare(
+    "UPDATE topup_requests SET status = ?, admin_note = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
+  ).run(status, note || null, requestId);
+
+  await ctx.reply("Request #" + requestId + " updated to " + status + ".");
+  const userMessages = {
+    checking: "Your Muse top-up request #" + requestId + " is now being reviewed.",
+    completed: "An admin has marked your Muse top-up request #" + requestId + " as completed. This is a bot-side status update, not independent Muse verification.",
+    rejected: "Your Muse top-up request #" + requestId + " was rejected." + (note ? "\nNote: " + note : "")
+  };
+  try {
+    await ctx.telegram.sendMessage(
+      request.telegram_id,
+      userMessages[status] + (note && status !== "rejected" ? "\nAdmin note: " + note : "")
+    );
+  } catch (error) {
+    await ctx.reply("Status was updated, but Telegram could not notify the user: " + error.message);
+  }
+});
 
 bot.command("stats", async (ctx) => {
   if (!isAdmin(ctx)) return ctx.reply("Admin only.");
   const users = db.prepare("SELECT COUNT(*) AS n FROM users").get().n;
-  const submitted = db.prepare("SELECT COUNT(*) AS n FROM referral_codes").get().n;
-  const waiting = db.prepare("SELECT COUNT(*) AS n FROM referral_codes WHERE status = 'waiting'").get().n;
-  const matched = db.prepare("SELECT COUNT(*) AS n FROM referral_codes WHERE status = 'assigned'").get().n;
-  const confirmed = db.prepare("SELECT COUNT(*) AS n FROM referral_codes WHERE redeemed_reported_at IS NOT NULL").get().n;
-  await ctx.reply("Exchange stats\\nUsers: " + users + "\\nCodes submitted: " + submitted + "\\nWaiting codes: " + waiting + "\\nMatched codes: " + matched + "\\nRedemption reports: " + confirmed + "\\n\\nThese are bot records only.");
+  const total = db.prepare("SELECT COUNT(*) AS n FROM topup_requests").get().n;
+  const submitted = db.prepare("SELECT COUNT(*) AS n FROM topup_requests WHERE status = 'submitted'").get().n;
+  const checking = db.prepare("SELECT COUNT(*) AS n FROM topup_requests WHERE status = 'checking'").get().n;
+  const completed = db.prepare("SELECT COUNT(*) AS n FROM topup_requests WHERE status = 'completed'").get().n;
+  const rejected = db.prepare("SELECT COUNT(*) AS n FROM topup_requests WHERE status = 'rejected'").get().n;
+  await ctx.reply(
+    "Bot statistics\nUsers: " + users +
+    "\nTotal requests: " + total +
+    "\nSubmitted: " + submitted +
+    "\nChecking: " + checking +
+    "\nAdmin-marked completed: " + completed +
+    "\nRejected: " + rejected
+  );
 });
-bot.command("pending", async (ctx) => {
-  if (!isAdmin(ctx)) return ctx.reply("Admin only.");
-  const rows = db.prepare("SELECT id, owner_id, code, submitted_at FROM referral_codes WHERE status = 'waiting' ORDER BY id ASC LIMIT 50").all();
-  if (!rows.length) return ctx.reply("No unmatched codes.");
-  await ctx.reply(rows.map((r) => "#" + r.id + " | user " + r.owner_id + " | " + r.code + " | " + r.submitted_at).join("\\n"));
-});
-bot.hears("➕ Submit my referral code", (ctx) => ctx.reply("Send your code like this:\\n/addcode YOUR_CODE"));
-bot.hears("🔗 Open Muse AI", (ctx) => ctx.reply("Open Muse AI and redeem your matched code manually, if eligible.", Markup.inlineKeyboard([Markup.button.url("Open Muse AI", MUSE_URL)])));
-bot.hears("📊 My referral status", sendStatus);
-bot.hears("ℹ️ Help", (ctx) => ctx.reply(helpText(), keyboard()));
+
+bot.hears("➕ Submit invite code", (ctx) =>
+  ctx.reply("Send your Muse invite code or link using:\n/topup YOUR_CODE_OR_LINK")
+);
+bot.hears("📊 My request status", showStatus);
+bot.hears("🔗 Open Muse AI", (ctx) =>
+  ctx.reply(
+    "Open Muse AI in your browser. Redeem invite codes only through Muse's official interface if eligible.",
+    Markup.inlineKeyboard([Markup.button.url("Open Muse AI", MUSE_URL)])
+  )
+);
+bot.hears("ℹ️ Help", (ctx) => ctx.reply(helpText()));
+
 bot.catch((error) => console.error("Telegram bot error:", error));
-bot.launch().then(() => console.log("Muse referral exchange bot is running."));
+bot.launch().then(() => console.log("Muse top-up request bot is running."));
 process.once("SIGINT", () => bot.stop("SIGINT"));
 process.once("SIGTERM", () => bot.stop("SIGTERM"));
