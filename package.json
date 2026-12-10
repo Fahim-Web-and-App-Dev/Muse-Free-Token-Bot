@@ -1,0 +1,18 @@
+{
+  "name": "muse-free-token-bot",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A Telegram assistant for sharing a Muse AI referral code and tracking user-reported redemption claims.",
+  "main": "src/bot.js",
+  "scripts": {
+    "start": "node src/bot.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.8.1",
+    "dotenv": "^16.4.7",
+    "telegraf": "^4.16.3"
+  }
+}
