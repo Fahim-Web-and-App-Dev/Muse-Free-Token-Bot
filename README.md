@@ -1,56 +1,51 @@
 # Muse Free Token Bot
 
-A Telegram referral assistant for sharing a Muse AI referral code and tracking user-reported redemption claims.
+A Telegram bot for submitting Muse invite/referral codes and tracking top-up request status.
 
-> **Important:** This project does not generate Muse tokens, access Muse accounts, redeem codes automatically, or guarantee rewards. Users redeem the code themselves through Muse AI. Muse's own eligibility and reward terms are authoritative. Admin approval in this bot is only an internal tracking label, not Muse verification.
+## Current features
 
-## Features
+- Telegram welcome screen and menu.
+- Users submit a Muse invite code or a link hosted on muse.ai with /topup CODE_OR_LINK.
+- One active request per Telegram user at a time.
+- Users can view the latest request with /status and cancel a request that is still submitted with /cancel.
+- Admins receive new-request notifications.
+- Admin review queue: /orders or /orders submitted.
+- Admin status updates: /setstatus ID checking|completed|rejected [note].
+- Admin statistics: /stats.
+- SQLite storage, suitable for a persistent Railway volume.
 
-- Shares the configured referral code.
-- Gives manual redemption instructions.
-- Lets a user submit a self-reported redemption claim.
-- Lets an admin review claims as pending/approved/rejected.
-- Stores bot users and claims in SQLite.
-- Optional Telegram bot invite attribution (internal to this bot only).
+## Important capability boundary
 
-## Requirements
+This version records and manages requests only. It does not connect to Muse accounts, create Muse tokens, redeem referral codes, or verify rewards. An admin marking a request as completed changes the bot's internal status only; it is not proof of a Muse reward. Automatic top-up can be added only if Muse provides an official, authorized API for that operation.
 
-- Node.js 20+
-- A Telegram bot token from [@BotFather](https://t.me/BotFather)
-- Your Telegram numeric user ID for admin access
+Never ask users for Muse passwords, OTPs, session cookies, or account access tokens. Use Muse's official interface and follow its current referral/reward terms.
 
-## Run locally
+## Setup
 
-1. Clone this repository.
-2. Install dependencies: `npm install`
-3. Copy `.env.example` to `.env`.
-4. Set `BOT_TOKEN` and `ADMIN_IDS`. The default referral code is `C1MYC8`.
-5. Start: `npm start`
+1. Create a Telegram bot with @BotFather.
+2. Set BOT_TOKEN privately in the hosting provider's environment variables.
+3. Set ADMIN_IDS to the comma-separated Telegram numeric IDs allowed to review requests.
+4. Set MUSE_URL if the official Muse URL changes.
+5. Set DATABASE_PATH to a location on persistent storage.
+6. Run npm install and npm start (Node.js 20+).
 
-Never commit your real `.env` file or share your bot token.
+Do not commit a real bot token or share it in chat.
 
-## Commands
+## User commands
 
-### Users
-- `/start` — start the bot
-- `/code` — show the referral code
-- `/redeem` — show manual redemption instructions
-- `/submit` — report that you redeemed the code
-- `/status` — show your latest report
-- `/help` — command list
+- /start — start the bot
+- /topup CODE_OR_LINK — submit an invite/referral code or Muse link
+- /status — view the latest request
+- /cancel — cancel the latest request while its status is Submitted
+- /help — help
 
-### Admin
-- `/pending` — list pending claims
-- `/approve TELEGRAM_USER_ID [note]` — mark the latest pending claim approved in this bot
-- `/reject TELEGRAM_USER_ID [note]` — mark the latest pending claim rejected in this bot
-- `/stats` — show bot record counts
+## Admin commands
 
-Set `ADMIN_IDS` to one or more comma-separated Telegram numeric IDs. Admin review is manual and does not query Muse.
-
-## Deployment
-
-Deploy with Docker on a host that supports persistent disk storage. Set the environment variables from `.env.example` in the hosting dashboard and mount persistent storage at the directory containing `DATABASE_PATH` (default `/app/data/bot.sqlite`). Keep the bot token private.
+- /orders — list latest requests
+- /orders submitted — filter by status
+- /setstatus ID checking|completed|rejected [note] — update a request and notify the user
+- /stats — counts
 
 ## Privacy
 
-The bot stores Telegram numeric user IDs, public Telegram usernames/first names when available, bot invite attribution, and user-submitted claim status. Provide an appropriate privacy notice to users before operating it publicly. Do not ask users for Muse passwords, login codes, session cookies, or access tokens.
+The bot stores Telegram numeric user IDs, public usernames/first names when available, submitted invite codes/links, request statuses, and admin notes. Provide users with a suitable privacy notice. Do not collect Muse login credentials or session data.
