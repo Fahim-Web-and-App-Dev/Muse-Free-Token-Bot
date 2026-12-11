@@ -20,7 +20,7 @@ const db = new Database(DATABASE_PATH);
 db.pragma("journal_mode = WAL");
 db.pragma("foreign_keys = ON");
 
-db.exec(\`
+db.exec(`
   CREATE TABLE IF NOT EXISTS users (
     telegram_id TEXT PRIMARY KEY,
     username TEXT,
@@ -43,7 +43,7 @@ db.exec(\`
     ON topup_requests(telegram_id, id DESC);
   CREATE INDEX IF NOT EXISTS idx_topup_status_created
     ON topup_requests(status, id DESC);
-\`);
+`);
 
 const upsertUser = db.prepare(
   "INSERT INTO users (telegram_id, username, first_name) VALUES (@telegram_id, @username, @first_name) " +
