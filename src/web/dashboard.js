@@ -44,7 +44,7 @@ function safeEqual(a, b) {
   const right = Buffer.from(String(b));
   return left.length === right.length && crypto.timingSafeEqual(left, right);
 }
-function createDashboard({ db, taskManager, adminIds }) {
+function createDashboard({ db, taskManager, adminIds, notifyUser }) {
   const username = process.env.ADMIN_WEB_USER || "";
   const password = process.env.ADMIN_WEB_PASSWORD || "";
   const enabled = username.length > 0 && password.length >= 16;
@@ -80,6 +80,9 @@ function createDashboard({ db, taskManager, adminIds }) {
     const pathname = new URL(req.url, "http://localhost").pathname;
     if (pathname !== "/admin" && !pathname.startsWith("/admin/api/")) return false;
     if (!enabled) { getJson(res, 404, { error: "Admin dashboard is not configured." }); return true; }
+    if (process.env.NODE_ENV === "production" && req.headers["x-forwarded-proto"] !== "https") {
+      getJson(res, 403, { error: "HTTPS is required for the admin dashboard." }); return true;
+    }
     if (!authorized(req)) {
       res.writeHead(401, { "www-authenticate": 'Basic realm="Muse Bot Admin", charset="UTF-8"', "cache-control": "no-store" });
       res.end("Authentication required."); return true;
@@ -112,9 +115,21 @@ function createDashboard({ db, taskManager, adminIds }) {
       if (!Number.isSafeInteger(id) || id < 1 || !["submitted","checking","completed","rejected","cancelled"].includes(status)) {
         getJson(res, 400, { error: "Invalid request ID or status." }); return true;
       }
-      const result = db.prepare("UPDATE topup_requests SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").run(status,id);
-      if (!result.changes) { getJson(res,404,{error:"Request not found."}); return true; }
-      getJson(res,200,{ok:true}); return true;
+      const note = String(body.note || "").trim().slice(0, 1000);
+      const request = db.prepare("SELECT telegram_id FROM topup_requests WHERE id=?").get(id);
+      if (!request) { getJson(res,404,{error:"Request not found."}); return true; }
+      db.prepare("UPDATE topup_requests SET status=?,admin_note=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").run(status,note || null,id);
+      let notificationSent = false;
+      if (typeof notifyUser === "function") {
+        try {
+          const labels = { submitted: "submitted", checking: "being reviewed", completed: "marked completed by an admin (not independently verified by Muse)", rejected: "rejected", cancelled: "cancelled" };
+          await notifyUser(request.telegram_id, "Your Muse request #" + id + " was " + labels[status] + "." + (note ? "\\nAdmin note: " + note : ""));
+          notificationSent = true;
+        } catch (error) {
+          console.warn("[dashboard] User notification failed for request #" + id + ":", error.message);
+        }
+      }
+      getJson(res,200,{ok:true,notificationSent}); return true;
     }
     if (req.method === "POST" && pathname === "/admin/api/tasks") {
       const body = await readBody(req);
