@@ -6,6 +6,8 @@ const http = require("node:http");
 const Database = require("better-sqlite3");
 const { Telegraf, Markup } = require("telegraf");
 const { createTaskManager, ALLOWED_TASK_TYPES } = require("./automation/task-manager");
+const { createWorker } = require("./automation/worker");
+const { createDashboard } = require("./web/dashboard");
 
 const BOT_TOKEN = process.env.BOT_TOKEN;
 const MUSE_URL = process.env.MUSE_URL || "https://muse.ai";
@@ -57,6 +59,8 @@ const getActiveRequest = db.prepare(
 const taskManager = createTaskManager(db);
 const recoveredTaskCount = taskManager.recoverStaleRunningTasks();
 if (recoveredTaskCount > 0) console.log("[automation] Re-queued " + recoveredTaskCount + " stale task(s).");
+const dashboard = createDashboard({ db, taskManager, adminIds: ADMIN_IDS });
+const worker = createWorker({ db, taskManager });
 const bot = new Telegraf(BOT_TOKEN, {
   handlerTimeout: 30_000,
   telegram: { webhookReply: false }
@@ -365,7 +369,17 @@ bot.catch((error, ctx) => {
   }
 });
 
-const healthServer = http.createServer((req, res) => {
+const healthServer = http.createServer(async (req, res) => {
+  try {
+    if (await dashboard(req, res)) return;
+  } catch (error) {
+    console.error("[dashboard] Request failed:", error);
+    if (!res.headersSent) {
+      res.writeHead(500, { "content-type": "application/json", "cache-control": "no-store" });
+      res.end(JSON.stringify({ error: "Internal server error." }));
+    }
+    return;
+  }
   const pathname = new URL(req.url, "http://localhost").pathname;
   if (req.method !== "GET" || !["/health", "/ready"].includes(pathname)) {
     res.writeHead(404, { "content-type": "application/json" });
@@ -389,6 +403,7 @@ function shutdown(signal) {
   shutdownPromise = (async () => {
     try {
       if (botStarted) bot.stop(signal);
+      await worker.stop();
       await new Promise((resolve) => healthServer.close(() => resolve()));
       if (db.open) db.close();
       console.log("[shutdown] Completed.");
@@ -416,6 +431,7 @@ healthServer.listen(PORT, "0.0.0.0", () => {
 
 bot.launch({ dropPendingUpdates: false }).then(() => {
   botStarted = true;
+  worker.start();
   console.log("[telegram] Bot polling started successfully.");
 }).catch((error) => {
   console.error("[telegram] Failed to start polling:", error);
