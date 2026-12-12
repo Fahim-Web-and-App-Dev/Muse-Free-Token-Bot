@@ -332,8 +332,8 @@ bot.command("providers", async (ctx) => {
   if (!isAdmin(ctx)) return ctx.reply("Admin only.");
   const providers = aiBrain.getProviders();
   if (!providers.length) return ctx.reply("No AI providers configured. Add provider API keys and model names in Railway Variables.");
-  return ctx.reply("Configured AI providers (keys hidden):\\n" +
-    providers.map((provider, index) => (index + 1) + ". " + provider.name + " — " + provider.model).join("\\n"));
+  return ctx.reply("Configured AI providers (keys hidden):\n" +
+    providers.map((provider, index) => (index + 1) + ". " + provider.name + " — " + provider.model).join("\n"));
 });
 
 bot.command("plans", async (ctx) => {
