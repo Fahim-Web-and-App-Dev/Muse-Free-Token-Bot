@@ -5,7 +5,8 @@
   "description": "A Telegram assistant for sharing a Muse AI referral code and tracking user-reported redemption claims.",
   "main": "src/bot.js",
   "scripts": {
-    "start": "node src/bot.js"
+    "start": "node src/bot.js",
+    "check": "node --check src/bot.js && node --check src/automation/task-manager.js"
   },
   "engines": {
     "node": ">=20"
