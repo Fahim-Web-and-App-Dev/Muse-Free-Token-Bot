@@ -53,7 +53,7 @@ test("AI brain stores a plan for admin review without executing it", async () =>
       })
     };
   };
-  const brain = createAiBrain({ db, apiKey: "test-key", fetchImpl: fakeFetch });
+  const brain = createAiBrain({ db, apiKey: "test-key", model: "gpt-test", fetchImpl: fakeFetch });
   const result = await brain.createPlan({ telegramId: "1001", taskText: "Review my service settings" });
   assert.equal(result.status, "pending_review");
   assert.equal(brain.get(result.id).status, "pending_review");
@@ -63,11 +63,55 @@ test("AI brain stores a plan for admin review without executing it", async () =>
 
 test("AI brain refuses planning when API key is missing", async () => {
   const db = setup();
-  const brain = createAiBrain({ db, apiKey: "", fetchImpl: async () => { throw new Error("should not call"); } });
+  const brain = createAiBrain({ db, apiKey: "", env: {}, fetchImpl: async () => { throw new Error("should not call"); } });
   assert.equal(brain.isConfigured(), false);
   await assert.rejects(
     brain.createPlan({ telegramId: "1001", taskText: "Review my service settings" }),
     /OPENAI_API_KEY/
   );
+  db.close();
+});
+
+test("AI brain falls back from one configured provider to the next", async () => {
+  const db = setup();
+  const env = {
+    AI_PROVIDER_ORDER: "groq,openrouter",
+    GROQ_API_KEY: "groq-test",
+    GROQ_MODEL: "groq-model",
+    OPENROUTER_API_KEY: "router-test",
+    OPENROUTER_MODEL: "router-model"
+  };
+  let calls = 0;
+  const fakeFetch = async (url) => {
+    calls += 1;
+    if (url.includes("groq.com")) return { ok: false, status: 429, json: async () => ({ error: { message: "rate limited" } }) };
+    return {
+      ok: true,
+      json: async () => ({
+        choices: [{ message: { content: JSON.stringify({
+          title: "Fallback plan",
+          summary: "Created by the backup provider.",
+          steps: [{ title: "Review", description: "Review configuration.", risk: "low", requires_approval: true }]
+        }) } }]
+      })
+    };
+  };
+  const brain = createAiBrain({ db, env, fetchImpl: fakeFetch });
+  const result = await brain.createPlan({ telegramId: "1001", taskText: "Review my service settings" });
+  assert.equal(calls, 2);
+  assert.equal(result.provider, "openrouter");
+  assert.equal(brain.isConfigured(), true);
+  db.close();
+});
+
+test("provider registry hides API keys from its public status", () => {
+  const db = setup();
+  const brain = createAiBrain({
+    db,
+    env: { AI_PROVIDER_ORDER: "groq", GROQ_API_KEY: "secret-value", GROQ_MODEL: "test-model" },
+    fetchImpl: async () => { throw new Error("not used"); }
+  });
+  assert.deepEqual(brain.getProviders(), [{ name: "groq", model: "test-model" }]);
+  assert.equal(JSON.stringify(brain.getProviders()).includes("secret-value"), false);
   db.close();
 });
