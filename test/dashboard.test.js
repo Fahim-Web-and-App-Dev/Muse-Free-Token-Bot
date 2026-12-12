@@ -26,6 +26,9 @@ test("admin dashboard requires authentication and queues safe tasks", async () =
     const page = await fetch(base + "/admin", { headers: { authorization: auth } });
     assert.equal(page.status, 200);
     assert.match(await page.text(), /Muse Bot Admin/);
+    const slashPage = await fetch(base + "/admin/", { headers: { authorization: auth } });
+    assert.equal(slashPage.status, 200);
+    assert.match(await slashPage.text(), /Muse Bot Admin/);
     const queued = await fetch(base + "/admin/api/tasks", {
       method: "POST",
       headers: { authorization: auth, "content-type": "application/json" },
