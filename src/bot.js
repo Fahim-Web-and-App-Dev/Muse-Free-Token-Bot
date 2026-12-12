@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const Database = require("better-sqlite3");
 const { Telegraf, Markup } = require("telegraf");
+const { createTaskManager, ALLOWED_TASK_TYPES } = require("./automation/task-manager");
 
 const BOT_TOKEN = process.env.BOT_TOKEN;
 const MUSE_URL = process.env.MUSE_URL || "https://muse.ai";
@@ -55,6 +56,7 @@ const getLatestRequest = db.prepare(
 const getActiveRequest = db.prepare(
   "SELECT * FROM topup_requests WHERE telegram_id = ? AND status IN ('submitted', 'checking') ORDER BY id DESC LIMIT 1"
 );
+const taskManager = createTaskManager(db);
 const bot = new Telegraf(BOT_TOKEN);
 
 function isAdmin(ctx) {
@@ -267,6 +269,25 @@ bot.command("setstatus", async (ctx) => {
   } catch (error) {
     await ctx.reply("Status was updated, but Telegram could not notify the user: " + error.message);
   }
+});
+
+bot.command("automation", async (ctx) => {
+  if (!isAdmin(ctx)) return ctx.reply("Admin only.");
+  const counts = taskManager.getCounts();
+  const lines = [
+    "Automation queue status",
+    "Queued: " + (counts.queued || 0),
+    "Running: " + (counts.running || 0),
+    "Completed: " + (counts.completed || 0),
+    "Failed: " + (counts.failed || 0),
+    "Cancelled: " + (counts.cancelled || 0),
+    "",
+    "Enabled safe task types:",
+    ...Array.from(ALLOWED_TASK_TYPES).map((type) => "• " + type),
+    "",
+    "Account creation, referral farming, region evasion, and verification bypass tasks are not enabled."
+  ];
+  await ctx.reply(lines.join("\\n"));
 });
 
 bot.command("stats", async (ctx) => {
