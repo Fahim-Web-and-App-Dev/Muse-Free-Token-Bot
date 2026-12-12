@@ -2,6 +2,7 @@ require("dotenv").config();
 
 const fs = require("node:fs");
 const path = require("node:path");
+const http = require("node:http");
 const Database = require("better-sqlite3");
 const { Telegraf, Markup } = require("telegraf");
 const { createTaskManager, ALLOWED_TASK_TYPES } = require("./automation/task-manager");
@@ -10,41 +11,38 @@ const BOT_TOKEN = process.env.BOT_TOKEN;
 const MUSE_URL = process.env.MUSE_URL || "https://muse.ai";
 const ADMIN_IDS = new Set((process.env.ADMIN_IDS || "").split(",").map((v) => v.trim()).filter(Boolean));
 const DATABASE_PATH = process.env.DATABASE_PATH || "./data/bot.sqlite";
+const PORT = Number(process.env.PORT || 3000);
+const MAX_MESSAGE_LENGTH = 3500;
 
 if (!BOT_TOKEN) {
-  console.error("Missing BOT_TOKEN. Configure it as an environment variable.");
+  console.error("[startup] Missing BOT_TOKEN environment variable.");
+  process.exit(1);
+}
+if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
+  console.error("[startup] PORT must be a valid TCP port.");
   process.exit(1);
 }
 
 fs.mkdirSync(path.dirname(path.resolve(DATABASE_PATH)), { recursive: true });
+
 const db = new Database(DATABASE_PATH);
 db.pragma("journal_mode = WAL");
 db.pragma("foreign_keys = ON");
+db.pragma("busy_timeout = 5000");
 
-db.exec(`
-  CREATE TABLE IF NOT EXISTS users (
-    telegram_id TEXT PRIMARY KEY,
-    username TEXT,
-    first_name TEXT,
-    referred_by TEXT,
-    joined_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-  );
-  CREATE TABLE IF NOT EXISTS topup_requests (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    telegram_id TEXT NOT NULL,
-    invite_code TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'submitted'
-      CHECK(status IN ('submitted', 'checking', 'completed', 'rejected', 'cancelled')),
-    admin_note TEXT,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (telegram_id) REFERENCES users(telegram_id)
-  );
-  CREATE INDEX IF NOT EXISTS idx_topup_user_created
-    ON topup_requests(telegram_id, id DESC);
-  CREATE INDEX IF NOT EXISTS idx_topup_status_created
-    ON topup_requests(status, id DESC);
-`);
+db.exec(
+  "CREATE TABLE IF NOT EXISTS users (" +
+  "telegram_id TEXT PRIMARY KEY, username TEXT, first_name TEXT, referred_by TEXT, " +
+  "joined_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);" +
+  "CREATE TABLE IF NOT EXISTS topup_requests (" +
+  "id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id TEXT NOT NULL, invite_code TEXT NOT NULL, " +
+  "status TEXT NOT NULL DEFAULT 'submitted' CHECK(status IN " +
+  "('submitted','checking','completed','rejected','cancelled')), admin_note TEXT, " +
+  "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, " +
+  "FOREIGN KEY (telegram_id) REFERENCES users(telegram_id));" +
+  "CREATE INDEX IF NOT EXISTS idx_topup_user_created ON topup_requests(telegram_id, id DESC);" +
+  "CREATE INDEX IF NOT EXISTS idx_topup_status_created ON topup_requests(status, id DESC);"
+);
 
 const upsertUser = db.prepare(
   "INSERT INTO users (telegram_id, username, first_name) VALUES (@telegram_id, @username, @first_name) " +
@@ -54,13 +52,29 @@ const getLatestRequest = db.prepare(
   "SELECT * FROM topup_requests WHERE telegram_id = ? ORDER BY id DESC LIMIT 1"
 );
 const getActiveRequest = db.prepare(
-  "SELECT * FROM topup_requests WHERE telegram_id = ? AND status IN ('submitted', 'checking') ORDER BY id DESC LIMIT 1"
+  "SELECT * FROM topup_requests WHERE telegram_id = ? AND status IN ('submitted','checking') ORDER BY id DESC LIMIT 1"
 );
 const taskManager = createTaskManager(db);
-const bot = new Telegraf(BOT_TOKEN);
+const bot = new Telegraf(BOT_TOKEN, {
+  handlerTimeout: 30_000,
+  telegram: { webhookReply: false }
+});
+
+let botStarted = false;
+let shuttingDown = false;
+let shutdownPromise = null;
 
 function isAdmin(ctx) {
   return ADMIN_IDS.has(String(ctx.from?.id || ""));
+}
+
+function ensureUser(ctx) {
+  if (!ctx.from?.id) return;
+  upsertUser.run({
+    telegram_id: String(ctx.from.id),
+    username: ctx.from.username || null,
+    first_name: ctx.from.first_name || null
+  });
 }
 
 function keyboard() {
@@ -70,29 +84,21 @@ function keyboard() {
   ]).resize();
 }
 
-function ensureUser(ctx) {
-  upsertUser.run({
-    telegram_id: String(ctx.from.id),
-    username: ctx.from.username || null,
-    first_name: ctx.from.first_name || null
-  });
-}
-
 function helpText() {
   return [
-    "Muse Token Top-Up Request Bot",
+    "Muse Invite Request Bot",
     "",
-    "Submit your Muse invite/referral code or invite link to create a top-up request.",
-    "The bot records your request and shows its status. An admin may review it and update the status.",
+    "Submit a Muse invite/referral code or muse.ai link for admin review.",
     "",
     "User commands:",
-    "/topup YOUR_CODE_OR_LINK — submit a request",
+    "/topup CODE_OR_LINK — submit a request",
     "/status — view your latest request",
-    "/cancel — cancel your latest request while it is still submitted",
+    "/cancel — cancel a request while it is submitted",
+    "/tasks — view your automation task records",
     "/help — show this help",
     "",
-    "Important: this bot does not currently connect to Muse's account or reward systems. It cannot create tokens, redeem codes, or verify a Muse reward automatically. A status marked completed means an admin updated this bot record; it is not independent confirmation from Muse.",
-    "Never send your Muse password, OTP, session cookie, or account access token."
+    "This bot does not create Muse accounts, generate tokens, redeem referral codes, or verify rewards. A completed status is an admin's update inside this bot, not proof of a Muse reward.",
+    "Never send passwords, OTPs, session cookies, or account access tokens to this bot."
   ].join("\n");
 }
 
@@ -102,12 +108,23 @@ function validInviteInput(value) {
   if (/^https?:\/\//i.test(input)) {
     try {
       const parsed = new URL(input);
-      return ["muse.ai", "www.muse.ai"].includes(parsed.hostname.toLowerCase());
+      return parsed.protocol === "https:" &&
+        ["muse.ai", "www.muse.ai"].includes(parsed.hostname.toLowerCase());
     } catch {
       return false;
     }
   }
   return /^[A-Za-z0-9_-]{4,100}$/.test(input);
+}
+
+async function notifyAdmins(ctx, message) {
+  for (const adminId of ADMIN_IDS) {
+    try {
+      await ctx.telegram.sendMessage(adminId, message.slice(0, MAX_MESSAGE_LENGTH));
+    } catch (error) {
+      console.warn("[admin-notify] Could not notify admin", adminId, error.message);
+    }
+  }
 }
 
 async function submitTopup(ctx, rawInput) {
@@ -117,7 +134,7 @@ async function submitTopup(ctx, rawInput) {
 
   if (!validInviteInput(inviteInput)) {
     return ctx.reply(
-      "Please send a valid-looking Muse invite code or a link hosted on muse.ai.\nExample: /topup ABC12345",
+      "Please send a valid-looking Muse invite code or an HTTPS link hosted on muse.ai.\nExample: /topup ABC12345",
       keyboard()
     );
   }
@@ -126,7 +143,7 @@ async function submitTopup(ctx, rawInput) {
   if (active) {
     return ctx.reply(
       "You already have an active request (#" + active.id + ") with status: " + active.status +
-      ". Wait for it to be reviewed or use /cancel while it is still submitted.",
+      ". Wait for review or use /cancel while it is still submitted.",
       keyboard()
     );
   }
@@ -137,64 +154,55 @@ async function submitTopup(ctx, rawInput) {
   const requestId = Number(result.lastInsertRowid);
 
   await ctx.reply(
-    "Your request has been submitted successfully.\n\n" +
-    "Request ID: #" + requestId +
-    "\nStatus: Submitted\n\n" +
-    "An admin can review the request. Use /status to check updates. " +
-    "This is a request record only; token delivery is not automatic or guaranteed.",
+    "Request submitted.\n\nRequest ID: #" + requestId +
+    "\nStatus: Submitted\n\nAn admin can review it. Use /status for updates. Token delivery is not automatic or guaranteed.",
     keyboard()
   );
 
-  for (const adminId of ADMIN_IDS) {
-    try {
-      await ctx.telegram.sendMessage(
-        adminId,
-        "New Muse top-up request #" + requestId +
-        "\nUser ID: " + userId +
-        "\nInvite code/link: " + inviteInput +
-        "\n\nReview with /orders, then update using /setstatus " + requestId +
-        " checking|completed|rejected [note]"
-      );
-    } catch (error) {
-      console.warn("Could not notify admin", adminId, error.message);
-    }
-  }
+  await notifyAdmins(
+    ctx,
+    "New Muse invite request #" + requestId +
+    "\nUser ID: " + userId +
+    "\nInvite code/link: " + inviteInput +
+    "\n\nReview with /orders, then /setstatus " + requestId + " checking|completed|rejected [note]"
+  );
 }
 
 async function showStatus(ctx) {
   ensureUser(ctx);
   const request = getLatestRequest.get(String(ctx.from.id));
   if (!request) {
-    return ctx.reply("You have no top-up requests yet. Tap Submit invite code or use /topup YOUR_CODE_OR_LINK.");
+    return ctx.reply("You have no requests yet. Use /topup YOUR_CODE_OR_LINK.");
   }
 
-  const statusLabels = {
+  const labels = {
     submitted: "Submitted — waiting for review",
     checking: "Checking — under admin review",
-    completed: "Marked completed by admin",
+    completed: "Marked completed by admin (not Muse-verified)",
     rejected: "Rejected by admin",
     cancelled: "Cancelled"
   };
   const lines = [
     "Your latest request",
     "Request ID: #" + request.id,
-    "Status: " + (statusLabels[request.status] || request.status),
+    "Status: " + (labels[request.status] || request.status),
     "Submitted: " + request.created_at
   ];
   if (request.admin_note) lines.push("Admin note: " + request.admin_note);
-  lines.push("", "This status is stored by this bot and is not live verification from Muse.");
-  await ctx.reply(lines.join("\n"), keyboard());
+  lines.push("", "This is the bot's record, not live verification from Muse.");
+  return ctx.reply(lines.join("\n"), keyboard());
 }
 
 async function cancelLatest(ctx) {
+  ensureUser(ctx);
   const userId = String(ctx.from.id);
   const request = getLatestRequest.get(userId);
   if (!request) return ctx.reply("You have no request to cancel.");
   if (request.status !== "submitted") {
-    return ctx.reply("Only a request with Submitted status can be cancelled. Your latest request is " + request.status + ".");
+    return ctx.reply("Only a Submitted request can be cancelled. Latest status: " + request.status + ".");
   }
   db.prepare(
-    "UPDATE topup_requests SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND telegram_id = ?"
+    "UPDATE topup_requests SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND telegram_id = ? AND status = 'submitted'"
   ).run(request.id, userId);
   return ctx.reply("Request #" + request.id + " has been cancelled.");
 }
@@ -204,16 +212,20 @@ bot.start(async (ctx) => {
   await ctx.reply(helpText(), keyboard());
 });
 bot.command("help", (ctx) => ctx.reply(helpText(), keyboard()));
-bot.command("topup", (ctx) => {
-  const input = ctx.message.text.replace(/^\/topup(?:@\w+)?\s*/i, "");
-  return submitTopup(ctx, input);
-});
-bot.command("submit", (ctx) => {
-  const input = ctx.message.text.replace(/^\/submit(?:@\w+)?\s*/i, "");
-  return submitTopup(ctx, input);
-});
+bot.command("topup", (ctx) => submitTopup(ctx, ctx.message.text.replace(/^\/topup(?:@\w+)?\s*/i, "")));
+bot.command("submit", (ctx) => submitTopup(ctx, ctx.message.text.replace(/^\/submit(?:@\w+)?\s*/i, "")));
 bot.command("status", showStatus);
 bot.command("cancel", cancelLatest);
+
+bot.command("tasks", async (ctx) => {
+  ensureUser(ctx);
+  const rows = taskManager.listForUser(String(ctx.from.id), 10);
+  if (!rows.length) return ctx.reply("You have no automation task records.");
+  const message = rows.map((row) =>
+    "#" + row.id + " | " + row.task_type + " | " + row.status + "\n" + row.created_at
+  ).join("\n\n");
+  return ctx.reply(message.slice(0, MAX_MESSAGE_LENGTH));
+});
 
 bot.command("orders", async (ctx) => {
   if (!isAdmin(ctx)) return ctx.reply("Admin only.");
@@ -226,13 +238,21 @@ bot.command("orders", async (ctx) => {
     ? db.prepare("SELECT id, telegram_id, invite_code, status, created_at FROM topup_requests WHERE status = ? ORDER BY id DESC LIMIT 30").all(status)
     : db.prepare("SELECT id, telegram_id, invite_code, status, created_at FROM topup_requests ORDER BY id DESC LIMIT 30").all();
   if (!rows.length) return ctx.reply("No requests found.");
-  const message = rows.map((row) =>
-    "#" + row.id + " | " + row.status +
-    "\nUser: " + row.telegram_id +
-    "\nCode/link: " + row.invite_code +
-    "\nDate: " + row.created_at
-  ).join("\n\n");
-  await ctx.reply(message);
+  const chunks = [];
+  let current = "";
+  for (const row of rows) {
+    const part = "#" + row.id + " | " + row.status +
+      "\nUser: " + row.telegram_id +
+      "\nCode/link: " + row.invite_code +
+      "\nDate: " + row.created_at + "\n\n";
+    if ((current + part).length > MAX_MESSAGE_LENGTH) {
+      chunks.push(current);
+      current = "";
+    }
+    current += part;
+  }
+  if (current) chunks.push(current);
+  for (const chunk of chunks) await ctx.reply(chunk);
 });
 
 bot.command("setstatus", async (ctx) => {
@@ -240,13 +260,10 @@ bot.command("setstatus", async (ctx) => {
   const parts = ctx.message.text.split(/\s+/);
   const requestId = Number(parts[1]);
   const status = String(parts[2] || "").toLowerCase();
-  const note = parts.slice(3).join(" ").trim();
+  const note = parts.slice(3).join(" ").trim().slice(0, 1000);
   if (!Number.isInteger(requestId) || requestId < 1 ||
       !["checking", "completed", "rejected"].includes(status)) {
-    return ctx.reply(
-      "Usage: /setstatus REQUEST_ID checking|completed|rejected [optional note]\n" +
-      "Example: /setstatus 12 checking Reviewing invite code"
-    );
+    return ctx.reply("Usage: /setstatus ID checking|completed|rejected [note]");
   }
 
   const request = db.prepare("SELECT * FROM topup_requests WHERE id = ?").get(requestId);
@@ -256,18 +273,18 @@ bot.command("setstatus", async (ctx) => {
   ).run(status, note || null, requestId);
 
   await ctx.reply("Request #" + requestId + " updated to " + status + ".");
-  const userMessages = {
-    checking: "Your Muse top-up request #" + requestId + " is now being reviewed.",
-    completed: "An admin has marked your Muse top-up request #" + requestId + " as completed. This is a bot-side status update, not independent Muse verification.",
-    rejected: "Your Muse top-up request #" + requestId + " was rejected." + (note ? "\nNote: " + note : "")
+  const messages = {
+    checking: "Your Muse invite request #" + requestId + " is now being reviewed.",
+    completed: "An admin marked request #" + requestId + " completed in this bot. This is not independent Muse verification.",
+    rejected: "Your Muse invite request #" + requestId + " was rejected."
   };
   try {
     await ctx.telegram.sendMessage(
       request.telegram_id,
-      userMessages[status] + (note && status !== "rejected" ? "\nAdmin note: " + note : "")
+      messages[status] + (note ? "\nAdmin note: " + note : "")
     );
   } catch (error) {
-    await ctx.reply("Status was updated, but Telegram could not notify the user: " + error.message);
+    await ctx.reply("Status updated, but the user could not be notified: " + error.message);
   }
 });
 
@@ -282,30 +299,49 @@ bot.command("automation", async (ctx) => {
     "Failed: " + (counts.failed || 0),
     "Cancelled: " + (counts.cancelled || 0),
     "",
-    "Enabled safe task types:",
-    ...Array.from(ALLOWED_TASK_TYPES).map((type) => "• " + type),
+    "Enabled task record types:",
+    ...Array.from(ALLOWED_TASK_TYPES).map((type) => "- " + type),
     "",
-    "Account creation, referral farming, region evasion, and verification bypass tasks are not enabled."
+    "Queue infrastructure is enabled; external email, VPN, and Muse integrations are not configured."
   ];
-  await ctx.reply(lines.join("\\n"));
+  return ctx.reply(lines.join("\n"));
 });
 
 bot.command("stats", async (ctx) => {
   if (!isAdmin(ctx)) return ctx.reply("Admin only.");
   const users = db.prepare("SELECT COUNT(*) AS n FROM users").get().n;
   const total = db.prepare("SELECT COUNT(*) AS n FROM topup_requests").get().n;
-  const submitted = db.prepare("SELECT COUNT(*) AS n FROM topup_requests WHERE status = 'submitted'").get().n;
-  const checking = db.prepare("SELECT COUNT(*) AS n FROM topup_requests WHERE status = 'checking'").get().n;
-  const completed = db.prepare("SELECT COUNT(*) AS n FROM topup_requests WHERE status = 'completed'").get().n;
-  const rejected = db.prepare("SELECT COUNT(*) AS n FROM topup_requests WHERE status = 'rejected'").get().n;
-  await ctx.reply(
-    "Bot statistics\nUsers: " + users +
-    "\nTotal requests: " + total +
-    "\nSubmitted: " + submitted +
-    "\nChecking: " + checking +
-    "\nAdmin-marked completed: " + completed +
-    "\nRejected: " + rejected
-  );
+  const counts = db.prepare("SELECT status, COUNT(*) AS n FROM topup_requests GROUP BY status").all();
+  const byStatus = Object.fromEntries(counts.map((row) => [row.status, row.n]));
+  return ctx.reply([
+    "Bot statistics",
+    "Users: " + users,
+    "Total requests: " + total,
+    "Submitted: " + (byStatus.submitted || 0),
+    "Checking: " + (byStatus.checking || 0),
+    "Admin-marked completed: " + (byStatus.completed || 0),
+    "Rejected: " + (byStatus.rejected || 0),
+    "Cancelled: " + (byStatus.cancelled || 0)
+  ].join("\n"));
+});
+
+bot.command("broadcast", async (ctx) => {
+  if (!isAdmin(ctx)) return ctx.reply("Admin only.");
+  const message = ctx.message.text.replace(/^\/broadcast(?:@\w+)?\s*/i, "").trim();
+  if (!message) return ctx.reply("Usage: /broadcast Your announcement");
+  if (message.length > 3500) return ctx.reply("Message is too long (maximum 3500 characters).");
+  const users = db.prepare("SELECT telegram_id FROM users").all();
+  let sent = 0;
+  let failed = 0;
+  for (const user of users) {
+    try {
+      await ctx.telegram.sendMessage(user.telegram_id, message);
+      sent += 1;
+    } catch {
+      failed += 1;
+    }
+  }
+  return ctx.reply("Broadcast finished.\nSent: " + sent + "\nFailed: " + failed);
 });
 
 bot.hears("➕ Submit invite code", (ctx) =>
@@ -314,13 +350,73 @@ bot.hears("➕ Submit invite code", (ctx) =>
 bot.hears("📊 My request status", showStatus);
 bot.hears("🔗 Open Muse AI", (ctx) =>
   ctx.reply(
-    "Open Muse AI in your browser. Redeem invite codes only through Muse's official interface if eligible.",
+    "Open Muse AI in your browser. Use only Muse's official interface and follow its current terms.",
     Markup.inlineKeyboard([Markup.button.url("Open Muse AI", MUSE_URL)])
   )
 );
 bot.hears("ℹ️ Help", (ctx) => ctx.reply(helpText()));
 
-bot.catch((error) => console.error("Telegram bot error:", error));
-bot.launch().then(() => console.log("Muse top-up request bot is running."));
-process.once("SIGINT", () => bot.stop("SIGINT"));
-process.once("SIGTERM", () => bot.stop("SIGTERM"));
+bot.catch((error, ctx) => {
+  console.error("[telegram-handler] Update failed:", error);
+  if (ctx?.chat?.id) {
+    ctx.reply("An internal error occurred. Please try again later.").catch(() => {});
+  }
+});
+
+const healthServer = http.createServer((req, res) => {
+  const pathname = new URL(req.url, "http://localhost").pathname;
+  if (req.method !== "GET" || !["/health", "/ready"].includes(pathname)) {
+    res.writeHead(404, { "content-type": "application/json" });
+    return res.end(JSON.stringify({ ok: false, error: "not_found" }));
+  }
+  const ready = botStarted && db.open && !shuttingDown;
+  const ok = pathname === "/health" ? !shuttingDown : ready;
+  res.writeHead(ok ? 200 : 503, { "content-type": "application/json", "cache-control": "no-store" });
+  res.end(JSON.stringify({
+    ok,
+    service: "muse-free-token-bot",
+    bot: botStarted ? "running" : "starting",
+    database: db.open ? "connected" : "closed"
+  }));
+});
+
+function shutdown(signal) {
+  if (shutdownPromise) return shutdownPromise;
+  shuttingDown = true;
+  console.log("[shutdown] Received " + signal + "; stopping gracefully.");
+  shutdownPromise = (async () => {
+    try {
+      if (botStarted) bot.stop(signal);
+      await new Promise((resolve) => healthServer.close(() => resolve()));
+      if (db.open) db.close();
+      console.log("[shutdown] Completed.");
+    } catch (error) {
+      console.error("[shutdown] Error:", error);
+      process.exitCode = 1;
+    }
+  })();
+  return shutdownPromise;
+}
+
+process.once("SIGINT", () => shutdown("SIGINT"));
+process.once("SIGTERM", () => shutdown("SIGTERM"));
+process.on("unhandledRejection", (error) => {
+  console.error("[process] Unhandled rejection:", error);
+});
+process.on("uncaughtException", (error) => {
+  console.error("[process] Uncaught exception:", error);
+  shutdown("uncaughtException").finally(() => process.exit(1));
+});
+
+healthServer.listen(PORT, "0.0.0.0", () => {
+  console.log("[http] Health server listening on port " + PORT);
+});
+
+bot.launch({ dropPendingUpdates: false }).then(() => {
+  botStarted = true;
+  console.log("[telegram] Bot polling started successfully.");
+}).catch((error) => {
+  console.error("[telegram] Failed to start polling:", error);
+  process.exitCode = 1;
+  shutdown("polling-start-failed").finally(() => process.exit(1));
+});
