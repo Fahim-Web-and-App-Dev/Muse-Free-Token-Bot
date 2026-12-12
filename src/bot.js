@@ -301,7 +301,7 @@ bot.command("plan", async (ctx) => {
   const taskText = ctx.message.text.replace(/^\/plan(?:@\w+)?\s*/i, "").trim();
   if (!taskText) return ctx.reply("Usage: /plan Describe the task you want planned");
   if (!aiBrain.isConfigured()) {
-    return ctx.reply("AI planning is not configured yet. Add OPENAI_API_KEY to Railway Variables, then redeploy. Never send the key in Telegram.");
+    return ctx.reply("No AI provider is configured. Add one provider API key and its model in Railway Variables, then redeploy. Never send API keys in Telegram.");
   }
   await ctx.reply("AI is preparing a plan. This can take a few seconds...");
   try {
@@ -326,6 +326,14 @@ bot.command("plan", async (ctx) => {
     console.error("[ai-brain] Planning failed:", error.message);
     await ctx.reply("AI could not prepare the plan: " + error.message.slice(0, 500));
   }
+});
+
+bot.command("providers", async (ctx) => {
+  if (!isAdmin(ctx)) return ctx.reply("Admin only.");
+  const providers = aiBrain.getProviders();
+  if (!providers.length) return ctx.reply("No AI providers configured. Add provider API keys and model names in Railway Variables.");
+  return ctx.reply("Configured AI providers (keys hidden):\\n" +
+    providers.map((provider, index) => (index + 1) + ". " + provider.name + " — " + provider.model).join("\\n"));
 });
 
 bot.command("plans", async (ctx) => {
