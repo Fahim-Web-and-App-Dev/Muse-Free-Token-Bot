@@ -10,25 +10,17 @@ const TERMINAL_STATUSES = new Set(["completed", "failed", "cancelled"]);
 function createTaskManager(db) {
   if (!db) throw new TypeError("A database connection is required.");
 
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS automation_tasks (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      telegram_id TEXT NOT NULL,
-      task_type TEXT NOT NULL,
-      payload_json TEXT NOT NULL DEFAULT '{}',
-      status TEXT NOT NULL DEFAULT 'queued'
-        CHECK(status IN ('queued', 'running', 'completed', 'failed', 'cancelled')),
-      result_text TEXT,
-      error_text TEXT,
-      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      FOREIGN KEY (telegram_id) REFERENCES users(telegram_id)
-    );
-    CREATE INDEX IF NOT EXISTS idx_automation_tasks_status
-      ON automation_tasks(status, id);
-    CREATE INDEX IF NOT EXISTS idx_automation_tasks_user
-      ON automation_tasks(telegram_id, id DESC);
-  `);
+  db.exec(
+    "CREATE TABLE IF NOT EXISTS automation_tasks (" +
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id TEXT NOT NULL, task_type TEXT NOT NULL, " +
+    "payload_json TEXT NOT NULL DEFAULT '{}', " +
+    "status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN ('queued','running','completed','failed','cancelled')), " +
+    "result_text TEXT, error_text TEXT, " +
+    "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, " +
+    "FOREIGN KEY (telegram_id) REFERENCES users(telegram_id));" +
+    "CREATE INDEX IF NOT EXISTS idx_automation_tasks_status ON automation_tasks(status, id);" +
+    "CREATE INDEX IF NOT EXISTS idx_automation_tasks_user ON automation_tasks(telegram_id, id DESC);"
+  );
 
   const insertTask = db.prepare(
     "INSERT INTO automation_tasks (telegram_id, task_type, payload_json) VALUES (?, ?, ?)"
@@ -43,9 +35,20 @@ function createTaskManager(db) {
   const counts = db.prepare(
     "SELECT status, COUNT(*) AS count FROM automation_tasks GROUP BY status"
   );
-  const claimNext = db.prepare(
-    "UPDATE automation_tasks SET status = 'running', updated_at = CURRENT_TIMESTAMP WHERE id = (SELECT id FROM automation_tasks WHERE status = 'queued' ORDER BY id LIMIT 1) AND status = 'queued'"
-  );
+
+  const claimTransaction = db.transaction(() => {
+    const next = db.prepare(
+      "SELECT id FROM automation_tasks WHERE status = 'queued' ORDER BY id ASC LIMIT 1"
+    ).get();
+    if (!next) return null;
+
+    const updated = db.prepare(
+      "UPDATE automation_tasks SET status = 'running', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'queued'"
+    ).run(next.id);
+    if (updated.changes !== 1) return null;
+    return getTask.get(next.id);
+  });
+
   const finish = db.prepare(
     "UPDATE automation_tasks SET status = ?, result_text = ?, error_text = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'running'"
   );
@@ -54,7 +57,10 @@ function createTaskManager(db) {
     enqueue({ telegramId, taskType, payload = {} }) {
       if (!telegramId) throw new TypeError("telegramId is required.");
       if (!ALLOWED_TASK_TYPES.has(taskType)) {
-        throw new Error("This automation task type is not enabled by policy.");
+        throw new Error("This automation task type is not enabled.");
+      }
+      if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+        throw new TypeError("Task payload must be a JSON object.");
       }
       const serialized = JSON.stringify(payload);
       if (serialized.length > 8000) throw new Error("Task payload is too large.");
@@ -67,11 +73,13 @@ function createTaskManager(db) {
     },
 
     listForUser(telegramId, limit = 10) {
-      return listForUser.all(String(telegramId), Math.min(Math.max(Number(limit) || 10, 1), 50));
+      const safeLimit = Math.min(Math.max(Number(limit) || 10, 1), 50);
+      return listForUser.all(String(telegramId), safeLimit);
     },
 
     listAllTasks(limit = 30) {
-      return listAll.all(Math.min(Math.max(Number(limit) || 30, 1), 100));
+      const safeLimit = Math.min(Math.max(Number(limit) || 30, 1), 100);
+      return listAll.all(safeLimit);
     },
 
     getCounts() {
@@ -79,14 +87,14 @@ function createTaskManager(db) {
     },
 
     claimNext() {
-      const claim = db.transaction(() => {
-        const result = claimNext.run();
-        if (!result.changes) return null;
-        return db.prepare(
-          "SELECT * FROM automation_tasks WHERE status = 'running' ORDER BY updated_at DESC, id DESC LIMIT 1"
-        ).get() || null;
-      });
-      return claim();
+      return claimTransaction();
+    },
+
+    recoverStaleRunningTasks() {
+      return db.prepare(
+        "UPDATE automation_tasks SET status = 'queued', updated_at = CURRENT_TIMESTAMP " +
+        "WHERE status = 'running' AND updated_at < datetime('now', '-15 minutes')"
+      ).run().changes;
     },
 
     complete(id, resultText = "") {
@@ -99,7 +107,8 @@ function createTaskManager(db) {
 
     cancel(id, telegramId) {
       return db.prepare(
-        "UPDATE automation_tasks SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND telegram_id = ? AND status = 'queued'"
+        "UPDATE automation_tasks SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP " +
+        "WHERE id = ? AND telegram_id = ? AND status = 'queued'"
       ).run(Number(id), String(telegramId)).changes === 1;
     },
 
