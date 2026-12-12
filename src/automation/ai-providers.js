@@ -97,7 +97,8 @@ async function requestProvider(provider, { instructions, input, env = process.en
     headers.authorization = "Bearer " + provider.apiKey;
     payload = { model: provider.model, store: false, instructions, input };
   } else if (provider.kind === "gemini") {
-    url += "/" + encodeURIComponent(provider.model) + ":generateContent?key=" + encodeURIComponent(provider.apiKey);
+    url += "/" + encodeURIComponent(provider.model) + ":generateContent";
+    headers["x-goog-api-key"] = provider.apiKey;
     payload = {
       systemInstruction: { parts: [{ text: instructions }] },
       contents: [{ role: "user", parts: [{ text: input }] }],
