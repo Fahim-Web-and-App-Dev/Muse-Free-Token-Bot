@@ -1,54 +1,86 @@
-# Muse Free Token Bot
+# Muse Invite Request Bot
 
-A Telegram bot for submitting Muse invite/referral codes and tracking top-up request status.
+A Telegram bot for submitting Muse invite/referral codes for human review and tracking request status. It includes SQLite persistence, admin tools, a basic automation-task queue foundation, and HTTP health endpoints for Railway/container monitoring.
 
-## Current features
+## Features
 
-- Telegram welcome screen and menu.
-- Users submit a Muse invite code or a link hosted on muse.ai with /topup CODE_OR_LINK.
-- One active request per Telegram user at a time.
-- Users can view the latest request with /status and cancel a request that is still submitted with /cancel.
-- Admins receive new-request notifications.
-- Admin review queue: /orders or /orders submitted.
-- Admin status updates: /setstatus ID checking|completed|rejected [note].
-- Admin statistics: /stats.
-- SQLite storage, suitable for a persistent Railway volume.
-- Initial automation task queue foundation with admin status via /automation.
-- Policy allowlist for mailbox health checks, email inventory, browser compatibility checks, and manual account review.
+- Telegram welcome/help menu.
+- Submit Muse invite codes or HTTPS links hosted on muse.ai using /topup CODE_OR_LINK.
+- One active request per Telegram user.
+- User request status and cancellation.
+- Admin request list and status updates with user notifications.
+- Admin statistics and user broadcast.
+- Admin automation queue status.
+- User automation task history.
+- SQLite database with WAL, foreign keys, and busy timeout.
+- HTTP endpoints: /health (liveness) and /ready (readiness).
+- Graceful SIGINT/SIGTERM shutdown.
+- Stale running automation records are re-queued after restart.
+- JavaScript syntax check script and Docker health check.
 
-## Important capability boundary
+## Commands
 
-This version records and manages requests only. It does not connect to Muse accounts, create Muse tokens, redeem referral codes, or verify rewards. An admin marking a request as completed changes the bot's internal status only; it is not proof of a Muse reward. Automatic top-up can be added only if Muse provides an official, authorized API for that operation. The initial automation queue is infrastructure only; it does not create email or Muse accounts, access inbox verification codes, use VPNs to evade region controls, or claim rewards. Those actions are intentionally not enabled.
-
-Never ask users for Muse passwords, OTPs, session cookies, or account access tokens. Use Muse's official interface and follow its current referral/reward terms.
-
-## Setup
-
-1. Create a Telegram bot with @BotFather.
-2. Set BOT_TOKEN privately in the hosting provider's environment variables.
-3. Set ADMIN_IDS to the comma-separated Telegram numeric IDs allowed to review requests.
-4. Set MUSE_URL if the official Muse URL changes.
-5. Set DATABASE_PATH to a location on persistent storage.
-6. Run npm install and npm start (Node.js 20+).
-
-Do not commit a real bot token or share it in chat.
-
-## User commands
-
+### User
 - /start — start the bot
-- /topup CODE_OR_LINK — submit an invite/referral code or Muse link
-- /status — view the latest request
-- /cancel — cancel the latest request while its status is Submitted
-- /help — help
+- /topup CODE_OR_LINK — submit an invite code/link
+- /submit CODE_OR_LINK — alias for /topup
+- /status — view latest request
+- /cancel — cancel latest request if still submitted
+- /tasks — view automation task records
+- /help — show help
 
-## Admin commands
+### Admin
+- /orders — latest requests
+- /orders submitted — filter by status (also checking, completed, rejected, cancelled)
+- /setstatus ID checking|completed|rejected [note] — update request and notify user
+- /stats — user and request statistics
+- /automation — automation queue counts and enabled task-record types
+- /broadcast MESSAGE — send an announcement to registered bot users
 
-- /orders — list latest requests
-- /orders submitted — filter by status
-- /setstatus ID checking|completed|rejected [note] — update a request and notify the user
-- /stats — counts
-- /automation — automation queue counts and enabled safe task types
+## Railway deployment
+
+1. Connect this GitHub repository to a Railway service.
+2. Use the included Dockerfile as the builder/deployment source.
+3. Set BOT_TOKEN to the token from @BotFather.
+4. Set ADMIN_IDS to your Telegram numeric admin ID(s), comma-separated.
+5. Set DATABASE_PATH to /app/data/bot.sqlite.
+6. Add a Railway Volume mounted at /app/data.
+7. Let Railway provide PORT automatically (the app defaults to 3000 for local use).
+8. Set the service to one replica/instance. Telegram long polling should have only one active bot process per bot token; multiple replicas can cause Telegram getUpdates conflicts and restarts.
+9. Deploy the latest commit and inspect deployment logs.
+
+The app serves GET /health and GET /ready. /ready returns HTTP 200 only after Telegram polling has started and the database is open. The container health check uses /ready.
+
+A SIGTERM log line during a Railway redeploy or restart is a normal shutdown signal by itself, not proof of an application bug. If the process repeatedly receives SIGTERM without a deployment/restart event, inspect Railway Events and deployment logs to identify the platform-side trigger.
+
+## Local setup
+
+Requirements: Node.js 20 or newer.
+
+```bash
+npm install
+cp .env.example .env
+# Fill BOT_TOKEN and ADMIN_IDS in .env
+npm run check
+npm start
+```
+
+## Important capability limits
+
+This project does not create Muse accounts, generate Muse tokens, redeem referral codes, or independently verify rewards. An admin marking a request completed changes only the bot's internal record. Automatic reward integration requires an official, authorized Muse interface/API.
+
+The automation queue is currently infrastructure for safe internal task records; it is not an AI agent or a live email/VPN/browser integration. Do not use it for bulk account creation, referral farming, region-control evasion, or verification bypass.
+
+Never send passwords, OTPs, session cookies, or account access tokens in Telegram chat. If credential integrations are added for legitimate services later, use a dedicated encrypted secret manager and least-privilege access.
+
+## Environment variables
+
+- BOT_TOKEN — required Telegram bot token
+- ADMIN_IDS — comma-separated Telegram numeric IDs
+- MUSE_URL — optional Muse website URL
+- DATABASE_PATH — persistent SQLite file path
+- PORT — HTTP health server port; Railway provides this automatically
 
 ## Privacy
 
-The bot stores Telegram numeric user IDs, public usernames/first names when available, submitted invite codes/links, request statuses, and admin notes. Provide users with a suitable privacy notice. Do not collect Muse login credentials or session data.
+The bot stores Telegram numeric user IDs, public usernames/first names when available, submitted invite codes/links, request statuses, and admin notes. Restrict access to the Railway project and persistent volume. Provide users with a suitable privacy notice.
