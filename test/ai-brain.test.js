@@ -67,7 +67,7 @@ test("AI brain refuses planning when API key is missing", async () => {
   assert.equal(brain.isConfigured(), false);
   await assert.rejects(
     brain.createPlan({ telegramId: "1001", taskText: "Review my service settings" }),
-    /OPENAI_API_KEY/
+    /No AI provider is configured/
   );
   db.close();
 });
