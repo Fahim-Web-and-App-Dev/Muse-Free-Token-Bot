@@ -123,7 +123,7 @@ function createDashboard({ db, taskManager, adminIds, notifyUser }) {
       if (typeof notifyUser === "function") {
         try {
           const labels = { submitted: "submitted", checking: "being reviewed", completed: "marked completed by an admin (not independently verified by Muse)", rejected: "rejected", cancelled: "cancelled" };
-          await notifyUser(request.telegram_id, "Your Muse request #" + id + " was " + labels[status] + "." + (note ? "\\nAdmin note: " + note : ""));
+          await notifyUser(request.telegram_id, "Your Muse request #" + id + " was " + labels[status] + "." + (note ? "\nAdmin note: " + note : ""));
           notificationSent = true;
         } catch (error) {
           console.warn("[dashboard] User notification failed for request #" + id + ":", error.message);
