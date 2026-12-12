@@ -2,7 +2,7 @@ const PROVIDERS = {
   openai: {
     keyEnv: "OPENAI_API_KEY",
     modelEnv: "OPENAI_MODEL",
-    defaultModel: "gpt-6.2-sol",
+    defaultModel: "",
     kind: "responses",
     url: "https://api.openai.com/v1/responses"
   },
@@ -76,11 +76,11 @@ function responseText(body, providerName) {
   if (providerName === "openai") {
     if (typeof body.output_text === "string") return body.output_text.trim();
     return (body.output || []).flatMap((item) => item.content || [])
-      .filter((part) => part.type === "output_text").map((part) => part.text || "").join("\\n").trim();
+      .filter((part) => part.type === "output_text").map((part) => part.text || "").join("\n").trim();
   }
   if (providerName === "gemini") {
     return (body.candidates || []).flatMap((candidate) => candidate.content?.parts || [])
-      .map((part) => part.text || "").join("\\n").trim();
+      .map((part) => part.text || "").join("\n").trim();
   }
   if (providerName === "cloudflare") {
     return body.result?.response || body.result?.text || "";
