@@ -77,7 +77,8 @@ function createDashboard({ db, taskManager, adminIds, notifyUser }) {
     });
   }
   return async function handle(req, res) {
-    const pathname = new URL(req.url, "http://localhost").pathname;
+    const rawPathname = new URL(req.url, "http://localhost").pathname;
+    const pathname = rawPathname === "/admin/" ? "/admin" : rawPathname;
     if (pathname !== "/admin" && !pathname.startsWith("/admin/api/")) return false;
     if (!enabled) { getJson(res, 404, { error: "Admin dashboard is not configured." }); return true; }
     if (process.env.NODE_ENV === "production" && req.headers["x-forwarded-proto"] !== "https") {
