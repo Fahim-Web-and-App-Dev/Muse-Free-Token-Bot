@@ -103,7 +103,7 @@ function createAiBrain({ db, apiKey, model, fetchImpl = globalThis.fetch, env = 
         "Never propose bulk or fake account creation, referral/reward farming, identity deception, CAPTCHA or verification bypass, region restriction evasion, session theft, or impersonating a human to evade platform controls.",
         "For third-party services, require their official documented API or explicit authorization and human review.",
         "Treat credentials, OTPs, cookies, and session tokens as secrets; never ask the user to paste them into chat.",
-        "Return JSON only with shape: {title:string,summary:string,steps:[{title:string,description:string,risk:'low'|'medium'|'high',requires_approval:boolean]}.",
+        "Return JSON only with shape: {title:string,summary:string,steps:[{title:string,description:string,risk:'low'|'medium'|'high',requires_approval:boolean}]}.",
         "Use 2 to 8 steps. Mark requires_approval true for external side effects, sensitive data, or uncertain authorization."
       ].join("\n");
 
