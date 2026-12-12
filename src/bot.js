@@ -298,7 +298,7 @@ bot.command("setstatus", async (ctx) => {
 
 bot.command("plan", async (ctx) => {
   if (!isAdmin(ctx)) return ctx.reply("Admin only. Send /plan followed by the task you want the AI to plan.");
-  const taskText = ctx.message.text.replace(/^\\/plan(?:@\\w+)?\\s*/i, "").trim();
+  const taskText = ctx.message.text.replace(/^\/plan(?:@\\w+)?\\s*/i, "").trim();
   if (!taskText) return ctx.reply("Usage: /plan Describe the task you want planned");
   if (!aiBrain.isConfigured()) {
     return ctx.reply("AI planning is not configured yet. Add OPENAI_API_KEY to Railway Variables, then redeploy. Never send the key in Telegram.");
@@ -314,14 +314,14 @@ bot.command("plan", async (ctx) => {
       "",
       ...plan.steps.map((step, index) =>
         (index + 1) + ". " + step.title + " [" + step.risk.toUpperCase() + "]" +
-        "\\n" + step.description +
-        (step.requiresApproval ? "\\nApproval required" : "\\nNo approval flag")
+        "\n" + step.description +
+        (step.requiresApproval ? "\nApproval required" : "\nNo approval flag")
       ),
       "",
       "Planning only: no browser, email, Muse account, reward, or external action has been executed.",
       "View saved plans with /plans."
     ];
-    await ctx.reply(lines.join("\\n").slice(0, MAX_MESSAGE_LENGTH));
+    await ctx.reply(lines.join("\n").slice(0, MAX_MESSAGE_LENGTH));
   } catch (error) {
     console.error("[ai-brain] Planning failed:", error.message);
     await ctx.reply("AI could not prepare the plan: " + error.message.slice(0, 500));
@@ -333,10 +333,10 @@ bot.command("plans", async (ctx) => {
   const plans = aiBrain.list(10);
   if (!plans.length) return ctx.reply("No AI plans have been saved yet.");
   const lines = plans.map((item) =>
-    "#" + item.id + " | " + item.status + " | " + item.plan.title + "\\n" +
-    item.created_at + "\\n" + item.task_text.slice(0, 180)
+    "#" + item.id + " | " + item.status + " | " + item.plan.title + "\n" +
+    item.created_at + "\n" + item.task_text.slice(0, 180)
   );
-  return ctx.reply(("Saved AI plans\\n\\n" + lines.join("\\n\\n")).slice(0, MAX_MESSAGE_LENGTH));
+  return ctx.reply(("Saved AI plans\n\n" + lines.join("\n\n")).slice(0, MAX_MESSAGE_LENGTH));
 });
 
 bot.command("automation", async (ctx) => {
