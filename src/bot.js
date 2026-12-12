@@ -298,7 +298,7 @@ bot.command("setstatus", async (ctx) => {
 
 bot.command("plan", async (ctx) => {
   if (!isAdmin(ctx)) return ctx.reply("Admin only. Send /plan followed by the task you want the AI to plan.");
-  const taskText = ctx.message.text.replace(/^\/plan(?:@\\w+)?\\s*/i, "").trim();
+  const taskText = ctx.message.text.replace(/^\/plan(?:@\w+)?\s*/i, "").trim();
   if (!taskText) return ctx.reply("Usage: /plan Describe the task you want planned");
   if (!aiBrain.isConfigured()) {
     return ctx.reply("AI planning is not configured yet. Add OPENAI_API_KEY to Railway Variables, then redeploy. Never send the key in Telegram.");
