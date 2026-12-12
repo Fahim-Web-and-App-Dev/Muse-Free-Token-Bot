@@ -14,6 +14,7 @@ A Telegram bot and authenticated admin dashboard for submitting Muse invite/refe
 - Admin-only web dashboard at `/admin` with Basic Authentication, request management, live metrics, and safe task controls.
 - Worker tasks: SQLite integrity checks, request summaries, and old terminal-task cleanup.
 - User automation task history.
+- Admin-only AI task planning with saved plans and pending-review status; planning does not execute external actions.
 - SQLite database with WAL, foreign keys, and busy timeout.
 - HTTP endpoints: /health (liveness) and /ready (readiness).
 - Graceful SIGINT/SIGTERM shutdown.
@@ -37,6 +38,9 @@ A Telegram bot and authenticated admin dashboard for submitting Muse invite/refe
 - /setstatus ID checking|completed|rejected [note] — update request and notify user
 - /stats — user and request statistics
 - /automation — automation queue counts and enabled task-record types
+- /plan TASK — ask the AI to prepare a safe task plan (admin only)
+- /plans — list saved AI plans (admin only)
+- /providers — list configured AI providers (admin only; keys hidden)
 - /broadcast MESSAGE — send an announcement to registered bot users
 
 ## Railway deployment
@@ -72,7 +76,7 @@ npm start
 
 This project does not create Muse accounts, generate Muse tokens, redeem referral codes, or independently verify rewards. An admin marking a request completed changes only the bot's internal record. Automatic reward integration requires an official, authorized Muse interface/API.
 
-The background worker actively processes safe internal maintenance tasks (SQLite integrity check, request summary, and old task cleanup). It is not an AI agent or a live email/VPN/browser integration. Mailbox inventory and browser tasks are not enabled until an authorized provider is configured. Do not use it for bulk account creation, referral farming, region-control evasion, or verification bypass.
+The background worker actively processes safe internal maintenance tasks (SQLite integrity check, request summary, and old task cleanup). The AI brain supports a configurable provider chain: Google Gemini, Groq, OpenRouter, OpenAI, Mistral, Cerebras, SambaNova, and Cloudflare Workers AI. OpenAI-compatible providers use their chat-completions endpoints; Gemini and Cloudflare use their native APIs. Add any provider keys/models you have and set AI_PROVIDER_ORDER to choose fallback order. The brain tries the next configured provider if one fails or is rate-limited. Free tiers are quota-limited and can change; no provider is guaranteed to be unlimited or permanently free. The AI only prepares and saves plans for admin review; it does not execute browser, email, VPN, account, Muse, or reward actions. External integrations require a separate authorized provider and explicit implementation. Do not use it for bulk account creation, referral farming, region-control evasion, or verification bypass.
 
 Never send passwords, OTPs, session cookies, or account access tokens in Telegram chat. If credential integrations are added for legitimate services later, use a dedicated encrypted secret manager and least-privilege access.
 
@@ -86,6 +90,16 @@ Never send passwords, OTPs, session cookies, or account access tokens in Telegra
 - ADMIN_WEB_USER — optional dashboard username
 - ADMIN_WEB_PASSWORD — optional dashboard password (minimum 16 characters)
 - WORKER_INTERVAL_MS — worker polling interval, default 5000ms
+- AI_PROVIDER_ORDER — comma-separated provider fallback order
+- OPENAI_API_KEY / OPENAI_MODEL — OpenAI key and exact model ID
+- GEMINI_API_KEY / GEMINI_MODEL — Google Gemini key and exact model ID
+- GROQ_API_KEY / GROQ_MODEL — Groq key and exact model ID
+- OPENROUTER_API_KEY / OPENROUTER_MODEL — OpenRouter key and exact model ID
+- MISTRAL_API_KEY / MISTRAL_MODEL — Mistral key and exact model ID
+- CEREBRAS_API_KEY / CEREBRAS_MODEL — Cerebras key and exact model ID
+- SAMBANOVA_API_KEY / SAMBANOVA_MODEL — SambaNova key and exact model ID
+- CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_MODEL — Cloudflare Workers AI credentials and model ID
+- Never commit provider keys or send them in Telegram; set them in Railway Variables.
 
 ## Privacy
 
