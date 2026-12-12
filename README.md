@@ -13,10 +13,12 @@ A Telegram bot for submitting Muse invite/referral codes and tracking top-up req
 - Admin status updates: /setstatus ID checking|completed|rejected [note].
 - Admin statistics: /stats.
 - SQLite storage, suitable for a persistent Railway volume.
+- Initial automation task queue foundation with admin status via /automation.
+- Policy allowlist for mailbox health checks, email inventory, browser compatibility checks, and manual account review.
 
 ## Important capability boundary
 
-This version records and manages requests only. It does not connect to Muse accounts, create Muse tokens, redeem referral codes, or verify rewards. An admin marking a request as completed changes the bot's internal status only; it is not proof of a Muse reward. Automatic top-up can be added only if Muse provides an official, authorized API for that operation.
+This version records and manages requests only. It does not connect to Muse accounts, create Muse tokens, redeem referral codes, or verify rewards. An admin marking a request as completed changes the bot's internal status only; it is not proof of a Muse reward. Automatic top-up can be added only if Muse provides an official, authorized API for that operation. The initial automation queue is infrastructure only; it does not create email or Muse accounts, access inbox verification codes, use VPNs to evade region controls, or claim rewards. Those actions are intentionally not enabled.
 
 Never ask users for Muse passwords, OTPs, session cookies, or account access tokens. Use Muse's official interface and follow its current referral/reward terms.
 
@@ -45,6 +47,7 @@ Do not commit a real bot token or share it in chat.
 - /orders submitted — filter by status
 - /setstatus ID checking|completed|rejected [note] — update a request and notify the user
 - /stats — counts
+- /automation — automation queue counts and enabled safe task types
 
 ## Privacy
 
