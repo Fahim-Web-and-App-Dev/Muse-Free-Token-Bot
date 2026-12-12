@@ -40,6 +40,7 @@ A Telegram bot and authenticated admin dashboard for submitting Muse invite/refe
 - /automation — automation queue counts and enabled task-record types
 - /plan TASK — ask the AI to prepare a safe task plan (admin only)
 - /plans — list saved AI plans (admin only)
+- /providers — list configured AI providers (admin only; keys hidden)
 - /broadcast MESSAGE — send an announcement to registered bot users
 
 ## Railway deployment
@@ -89,8 +90,16 @@ Never send passwords, OTPs, session cookies, or account access tokens in Telegra
 - ADMIN_WEB_USER — optional dashboard username
 - ADMIN_WEB_PASSWORD — optional dashboard password (minimum 16 characters)
 - WORKER_INTERVAL_MS — worker polling interval, default 5000ms
-- OPENAI_API_KEY — optional server-side key for AI task planning; never put it in Telegram or commit it
-- OPENAI_MODEL — optional model name; defaults to gpt-6.2-sol
+- AI_PROVIDER_ORDER — comma-separated provider fallback order
+- OPENAI_API_KEY / OPENAI_MODEL — OpenAI key and exact model ID
+- GEMINI_API_KEY / GEMINI_MODEL — Google Gemini key and exact model ID
+- GROQ_API_KEY / GROQ_MODEL — Groq key and exact model ID
+- OPENROUTER_API_KEY / OPENROUTER_MODEL — OpenRouter key and exact model ID
+- MISTRAL_API_KEY / MISTRAL_MODEL — Mistral key and exact model ID
+- CEREBRAS_API_KEY / CEREBRAS_MODEL — Cerebras key and exact model ID
+- SAMBANOVA_API_KEY / SAMBANOVA_MODEL — SambaNova key and exact model ID
+- CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_MODEL — Cloudflare Workers AI credentials and model ID
+- Never commit provider keys or send them in Telegram; set them in Railway Variables.
 
 ## Privacy
 
