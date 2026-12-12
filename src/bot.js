@@ -59,7 +59,7 @@ const getActiveRequest = db.prepare(
 const taskManager = createTaskManager(db);
 const recoveredTaskCount = taskManager.recoverStaleRunningTasks();
 if (recoveredTaskCount > 0) console.log("[automation] Re-queued " + recoveredTaskCount + " stale task(s).");
-const dashboard = createDashboard({ db, taskManager, adminIds: ADMIN_IDS });
+const dashboard = createDashboard({ db, taskManager, adminIds: ADMIN_IDS, notifyUser: (telegramId, message) => bot.telegram.sendMessage(telegramId, message) });
 const worker = createWorker({ db, taskManager });
 const bot = new Telegraf(BOT_TOKEN, {
   handlerTimeout: 30_000,
