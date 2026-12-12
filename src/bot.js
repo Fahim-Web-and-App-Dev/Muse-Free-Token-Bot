@@ -55,6 +55,8 @@ const getActiveRequest = db.prepare(
   "SELECT * FROM topup_requests WHERE telegram_id = ? AND status IN ('submitted','checking') ORDER BY id DESC LIMIT 1"
 );
 const taskManager = createTaskManager(db);
+const recoveredTaskCount = taskManager.recoverStaleRunningTasks();
+if (recoveredTaskCount > 0) console.log("[automation] Re-queued " + recoveredTaskCount + " stale task(s).");
 const bot = new Telegraf(BOT_TOKEN, {
   handlerTimeout: 30_000,
   telegram: { webhookReply: false }
