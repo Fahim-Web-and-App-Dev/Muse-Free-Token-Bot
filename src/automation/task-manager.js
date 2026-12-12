@@ -2,7 +2,10 @@ const ALLOWED_TASK_TYPES = new Set([
   "mailbox_health_check",
   "email_inventory",
   "browser_compatibility_check",
-  "manual_account_review"
+  "manual_account_review",
+  "database_integrity_check",
+  "request_summary",
+  "cleanup_old_tasks"
 ]);
 
 const TERMINAL_STATUSES = new Set(["completed", "failed", "cancelled"]);

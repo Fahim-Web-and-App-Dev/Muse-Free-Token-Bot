@@ -1,6 +1,6 @@
 # Muse Invite Request Bot
 
-A Telegram bot for submitting Muse invite/referral codes for human review and tracking request status. It includes SQLite persistence, admin tools, a basic automation-task queue foundation, and HTTP health endpoints for Railway/container monitoring.
+A Telegram bot and authenticated admin dashboard for submitting Muse invite/referral codes for human review, tracking requests, and running safe internal maintenance tasks. It includes SQLite persistence, a background worker, admin tools, and HTTP health endpoints.
 
 ## Features
 
@@ -10,7 +10,9 @@ A Telegram bot for submitting Muse invite/referral codes for human review and tr
 - User request status and cancellation.
 - Admin request list and status updates with user notifications.
 - Admin statistics and user broadcast.
-- Admin automation queue status.
+- Admin automation queue status and background task processing.
+- Admin-only web dashboard at `/admin` with Basic Authentication, request management, live metrics, and safe task controls.
+- Worker tasks: SQLite integrity checks, request summaries, and old terminal-task cleanup.
 - User automation task history.
 - SQLite database with WAL, foreign keys, and busy timeout.
 - HTTP endpoints: /health (liveness) and /ready (readiness).
@@ -47,7 +49,8 @@ A Telegram bot for submitting Muse invite/referral codes for human review and tr
 6. Add a Railway Volume mounted at /app/data.
 7. Let Railway provide PORT automatically (the app defaults to 3000 for local use).
 8. Set the service to one replica/instance. Telegram long polling should have only one active bot process per bot token; multiple replicas can cause Telegram getUpdates conflicts and restarts.
-9. Deploy the latest commit and inspect deployment logs.
+9. Set `ADMIN_WEB_USER` and a unique `ADMIN_WEB_PASSWORD` of at least 16 characters to enable `/admin`. If omitted, the dashboard returns 404.
+10. Deploy the `full-system` branch (or merge its pull request) and inspect deployment logs.
 
 The app serves GET /health and GET /ready. /ready returns HTTP 200 only after Telegram polling has started and the database is open. The container health check uses /ready.
 
@@ -69,7 +72,7 @@ npm start
 
 This project does not create Muse accounts, generate Muse tokens, redeem referral codes, or independently verify rewards. An admin marking a request completed changes only the bot's internal record. Automatic reward integration requires an official, authorized Muse interface/API.
 
-The automation queue is currently infrastructure for safe internal task records; it is not an AI agent or a live email/VPN/browser integration. Do not use it for bulk account creation, referral farming, region-control evasion, or verification bypass.
+The background worker actively processes safe internal maintenance tasks (SQLite integrity check, request summary, and old task cleanup). It is not an AI agent or a live email/VPN/browser integration. Mailbox inventory and browser tasks are not enabled until an authorized provider is configured. Do not use it for bulk account creation, referral farming, region-control evasion, or verification bypass.
 
 Never send passwords, OTPs, session cookies, or account access tokens in Telegram chat. If credential integrations are added for legitimate services later, use a dedicated encrypted secret manager and least-privilege access.
 
@@ -80,6 +83,9 @@ Never send passwords, OTPs, session cookies, or account access tokens in Telegra
 - MUSE_URL — optional Muse website URL
 - DATABASE_PATH — persistent SQLite file path
 - PORT — HTTP health server port; Railway provides this automatically
+- ADMIN_WEB_USER — optional dashboard username
+- ADMIN_WEB_PASSWORD — optional dashboard password (minimum 16 characters)
+- WORKER_INTERVAL_MS — worker polling interval, default 5000ms
 
 ## Privacy
 
