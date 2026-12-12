@@ -122,6 +122,7 @@ function createDashboard({ db, taskManager, adminIds }) {
       const adminId = [...adminIds][0];
       if (!adminId) { getJson(res, 503, { error: "Configure ADMIN_IDS before queueing tasks." }); return true; }
       try {
+        db.prepare("INSERT OR IGNORE INTO users (telegram_id) VALUES (?)").run(adminId);
         const task = taskManager.enqueue({ telegramId: adminId, taskType, payload: { source: "admin_dashboard" } });
         getJson(res, 201, { ok: true, taskId: task.id }); return true;
       } catch (error) { getJson(res,400,{error:error.message}); return true; }
