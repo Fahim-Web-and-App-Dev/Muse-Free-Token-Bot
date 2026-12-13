@@ -94,8 +94,8 @@ function createAiBrain({ db, apiKey, model, fetchImpl = globalThis.fetch, env = 
         const startedAt = Date.now();
         try {
           const response = await requestProvider(provider, {
-            instructions: "You are performing a connectivity check. Reply briefly with the word OK.",
-            input: "Reply with OK only.",
+            instructions: "You are performing a connectivity check. Return a valid JSON object only. The object must contain a string property named status with the value OK. Do not include markdown or any text outside the JSON object.",
+            input: "Return exactly this JSON object: {\"status\":\"OK\"}.",
             env,
             fetchImpl,
             timeoutMs: 7000
