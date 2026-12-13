@@ -115,3 +115,58 @@ test("provider registry hides API keys from its public status", () => {
   assert.equal(JSON.stringify(brain.getProviders()).includes("secret-value"), false);
   db.close();
 });
+
+
+test("Free provider connectivity test checks only Gemini, Groq, and OpenRouter", async () => {
+  const db = setup();
+  const env = {
+    AI_PROVIDER_ORDER: "gemini,groq,openrouter,openai",
+    GEMINI_API_KEY: "gemini-secret",
+    GEMINI_MODEL: "gemini-test",
+    GROQ_API_KEY: "groq-secret",
+    GROQ_MODEL: "groq-test",
+    OPENROUTER_API_KEY: "router-secret",
+    OPENROUTER_MODEL: "router-test",
+    OPENAI_API_KEY: "paid-secret",
+    OPENAI_MODEL: "paid-test"
+  };
+  const requested = [];
+  const fakeFetch = async (url) => {
+    requested.push(url);
+    if (url.includes("generativelanguage.googleapis.com")) {
+      return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: "OK" }] } }] }) };
+    }
+    return { ok: true, json: async () => ({ choices: [{ message: { content: "OK" } }] }) };
+  };
+  const brain = createAiBrain({ db, env, fetchImpl: fakeFetch });
+  const results = await brain.testProviders();
+  assert.deepEqual(results.map((result) => result.name), ["gemini", "groq", "openrouter"]);
+  assert.ok(results.every((result) => result.status === "ok"));
+  assert.equal(requested.length, 3);
+  assert.ok(requested.every((url) => !url.includes("api.openai.com")));
+  assert.equal(JSON.stringify(results).includes("secret"), false);
+  db.close();
+});
+
+test("Free provider connectivity test reports failures without exposing API keys", async () => {
+  const db = setup();
+  const env = {
+    AI_PROVIDER_ORDER: "groq",
+    GROQ_API_KEY: "groq-secret",
+    GROQ_MODEL: "groq-test"
+  };
+  const brain = createAiBrain({
+    db,
+    env,
+    fetchImpl: async () => ({
+      ok: false,
+      status: 401,
+      json: async () => ({ error: { message: "Invalid API key" } })
+    })
+  });
+  const results = await brain.testProviders();
+  assert.equal(results.length, 1);
+  assert.equal(results[0].status, "failed");
+  assert.equal(JSON.stringify(results).includes("groq-secret"), false);
+  db.close();
+});
