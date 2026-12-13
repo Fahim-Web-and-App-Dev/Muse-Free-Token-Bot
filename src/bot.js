@@ -336,6 +336,28 @@ bot.command("providers", async (ctx) => {
     providers.map((provider, index) => (index + 1) + ". " + provider.name + " — " + provider.model).join("\n"));
 });
 
+bot.command("testproviders", async (ctx) => {
+  if (!isAdmin(ctx)) return ctx.reply("Admin only.");
+  await ctx.reply("Testing configured Free AI providers (Gemini, Groq, OpenRouter). This sends one small test request to each configured provider; no paid provider is tested.");
+  try {
+    const results = await aiBrain.testProviders();
+    if (!results.length) {
+      return ctx.reply("No supported Free AI providers are configured. Check AI_PROVIDER_ORDER and the Gemini, Groq, and OpenRouter Variables.");
+    }
+    const lines = results.map((result, index) =>
+      (index + 1) + ". " + result.name + " — " + result.model +
+      "\nStatus: " + (result.status === "ok" ? "CONNECTED" : "FAILED") +
+      "\nResponse time: " + result.latencyMs + " ms" +
+      "\n" + result.message
+    );
+    return ctx.reply(("Free AI provider connectivity results\n\n" + lines.join("\n\n") +
+      "\n\nNote: this checks API response only; it does not guarantee quota availability later.").slice(0, MAX_MESSAGE_LENGTH));
+  } catch (error) {
+    console.error("[ai-brain] Provider test failed:", error.message);
+    return ctx.reply("Could not complete provider tests: " + String(error.message).slice(0, 300));
+  }
+});
+
 bot.command("plans", async (ctx) => {
   if (!isAdmin(ctx)) return ctx.reply("Admin only.");
   const plans = aiBrain.list(10);

@@ -88,7 +88,7 @@ function responseText(body, providerName) {
   return body.choices?.[0]?.message?.content || "";
 }
 
-async function requestProvider(provider, { instructions, input, env = process.env, fetchImpl = globalThis.fetch }) {
+async function requestProvider(provider, { instructions, input, env = process.env, fetchImpl = globalThis.fetch, timeoutMs = 15000 }) {
   let url = provider.url;
   let headers = { "content-type": "application/json" };
   let payload;
@@ -123,7 +123,7 @@ async function requestProvider(provider, { instructions, input, env = process.en
     }
   }
 
-  const response = await fetchImpl(url, { method: "POST", headers, body: JSON.stringify(payload) });
+  const response = await fetchImpl(url, { method: "POST", headers, body: JSON.stringify(payload), signal: AbortSignal.timeout(timeoutMs) });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
     const detail = body.error?.message || body.message || "Provider request failed.";

@@ -85,6 +85,43 @@ function createAiBrain({ db, apiKey, model, fetchImpl = globalThis.fetch, env = 
     isConfigured() {
       return getProviders().length > 0;
     },
+    async testProviders() {
+      const freeProviderNames = new Set(["gemini", "groq", "openrouter"]);
+      const providers = getProviders().filter((provider) => freeProviderNames.has(provider.name));
+      const results = [];
+
+      for (const provider of providers) {
+        const startedAt = Date.now();
+        try {
+          const response = await requestProvider(provider, {
+            instructions: "You are performing a connectivity check. Reply briefly with the word OK.",
+            input: "Reply with OK only.",
+            env,
+            fetchImpl,
+            timeoutMs: 7000
+          });
+          results.push({
+            name: provider.name,
+            model: provider.model,
+            status: response ? "ok" : "failed",
+            latencyMs: Date.now() - startedAt,
+            message: response ? "API responded successfully." : "Provider returned an empty response."
+          });
+        } catch (error) {
+          const safeMessage = String(error.message || "Provider request failed.")
+            .replaceAll(provider.apiKey, "[hidden]")
+            .slice(0, 180);
+          results.push({
+            name: provider.name,
+            model: provider.model,
+            status: "failed",
+            latencyMs: Date.now() - startedAt,
+            message: safeMessage
+          });
+        }
+      }
+      return results;
+    },
     async createPlan({ telegramId, taskText }) {
       const providers = getProviders();
       if (!providers.length) {
