@@ -97,7 +97,8 @@ function createAiBrain({ db, apiKey, model, fetchImpl = globalThis.fetch, env = 
             instructions: "You are performing a connectivity check. Reply briefly with the word OK.",
             input: "Reply with OK only.",
             env,
-            fetchImpl
+            fetchImpl,
+            timeoutMs: 7000
           });
           results.push({
             name: provider.name,
