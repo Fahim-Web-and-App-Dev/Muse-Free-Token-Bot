@@ -520,7 +520,7 @@ bot.command("testproviders", async (ctx) => {
 
 bot.command("approve", async (ctx) => {
   if(!isAdmin(ctx)) return ctx.reply("Admin only.");
-  const planId=Number(ctx.message.text.split(/\\s+/)[1]);
+  const planId=Number(ctx.message.text.split(/\s+/)[1]);
   if(!Number.isInteger(planId)||planId<1) return ctx.reply("ব্যবহার: /approve PLAN_ID");
   const plan=aiBrain.get(planId);
   if(!plan||String(plan.telegram_id)!==String(ctx.from.id)) return ctx.reply("এই ID-তে তোমার কোনো AI plan পাওয়া যায়নি।");
@@ -538,7 +538,7 @@ bot.command("approve", async (ctx) => {
 
 bot.command("reject", async (ctx) => {
   if(!isAdmin(ctx)) return ctx.reply("Admin only.");
-  const planId=Number(ctx.message.text.split(/\\s+/)[1]);
+  const planId=Number(ctx.message.text.split(/\s+/)[1]);
   if(!Number.isInteger(planId)||planId<1) return ctx.reply("ব্যবহার: /reject PLAN_ID");
   const changed=db.prepare("UPDATE agent_plans SET status='rejected', reviewed_at=CURRENT_TIMESTAMP WHERE id=? AND telegram_id=? AND status='pending_review'").run(planId,String(ctx.from.id)).changes;
   return ctx.reply(changed===1?"Plan #"+planId+" rejected.":"Pending plan not found.");
