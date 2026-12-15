@@ -42,6 +42,7 @@ function createInstaboxClient({
     if (Array.isArray(body)) return body;
     for (const key of ["machines", "items", "data", "results"]) {
       if (Array.isArray(body?.[key])) return body[key];
+      if (Array.isArray(body?.data?.[key])) return body.data[key];
     }
     return [];
   }
@@ -122,7 +123,7 @@ function createInstaboxClient({
 function isObviouslyDestructive(command) {
   const value = String(command || "").toLowerCase();
   const blocked = [
-    /(^|[;&|\s])rm\s+(-[^\s]*\s+)*-rf\s+\/(\s|$)/,
+    /\brm\s+(?:-rf|-fr|--recursive(?:\s+--force)?|--force(?:\s+--recursive)?)\s+(?:--\s+)?\/(?:\s|$)/,
     /(^|[;&|\s])mkfs(?:\.[a-z0-9]+)?\b/,
     /(^|[;&|\s])dd\s+if=/,
     /(^|[;&|\s])(shutdown|reboot|poweroff|halt)\b/,
