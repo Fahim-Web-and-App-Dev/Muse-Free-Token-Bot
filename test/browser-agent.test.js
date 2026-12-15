@@ -53,9 +53,9 @@ test("rejects ambiguous, malformed and excessive browser actions", () => {
 test("builds a fixed Playwright command with action arguments safely quoted", () => {
   const command = buildInspectCommand("type https://example.com | Search | hello 'world'");
   assert.match(command, /^cd \/data\/home\/browser-agent && node -e /);
-  assert.match(command, /require\("playwright"\)/);
+  assert.match(command, /node:zlib/);
   assert.match(command, /https:\/\/example\.com/);
-  assert.match(command, /getByLabel/);
+  assert.match(command, /base64/);
   assert.ok(command.length <= 1500);
 });
 
