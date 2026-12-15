@@ -100,9 +100,9 @@ function createInstaboxClient({
     },
     async writeFile({ workspace, relativePath, content }) {
       const base=String(workspace||""), relative=String(relativePath||"");
-      if(!/^\\/data\\/ai-agent\\/plan-[1-9][0-9]*$/.test(base)) throw new Error("Invalid AI workspace path.");
+      if(!/^\/data\/ai-agent\/plan-[1-9][0-9]*$/.test(base)) throw new Error("Invalid AI workspace path.");
       const parts=relative.split("/");
-      if(!relative||relative.length>180||relative.startsWith("/")||relative.includes("\\\\")||parts.some(x=>!x||x==="."||x==="..")||!/^[A-Za-z0-9._/-]+$/.test(relative)) throw new Error("Invalid generated file path.");
+      if(!relative||relative.length>180||relative.startsWith("/")||relative.includes("\\")||parts.some(x=>!x||x==="."||x==="..")||!/^[A-Za-z0-9._/-]+$/.test(relative)) throw new Error("Invalid generated file path.");
       const text=String(content??""); if(text.length>40000) throw new Error("Generated file exceeds 40 KB.");
       const quote=value=>"'"+value.replaceAll("'","'\\''")+"'";
       const encoded=Buffer.from(text,"utf8").toString("base64");
