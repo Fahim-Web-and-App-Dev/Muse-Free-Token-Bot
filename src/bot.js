@@ -108,6 +108,9 @@ function helpText() {
     "/status — view your latest request",
     "/cancel — cancel a request while it is submitted",
     "/tasks — view your automation task records",
+    "/ai or /ask — send a task to the AI planner (planning only)",
+    "/plan TASK — create a task plan",
+    "/providers and /testproviders — check AI provider configuration",
     "/help — show this help",
     "",
     "This bot does not create Muse accounts, generate tokens, redeem referral codes, or verify rewards. A completed status is an admin's update inside this bot, not proof of a Muse reward.",
@@ -405,36 +408,59 @@ bot.command("setstatus", async (ctx) => {
   }
 });
 
-bot.command("plan", async (ctx) => {
-  if (!isAdmin(ctx)) return ctx.reply("Admin only. Send /plan followed by the task you want the AI to plan.");
-  const taskText = ctx.message.text.replace(/^\/plan(?:@\w+)?\s*/i, "").trim();
-  if (!taskText) return ctx.reply("Usage: /plan Describe the task you want planned");
-  if (!aiBrain.isConfigured()) {
-    return ctx.reply("No AI provider is configured. Add one provider API key and its model in Railway Variables, then redeploy. Never send API keys in Telegram.");
+const pendingAiPrompts = new Map();
+
+async function handleAiPrompt(ctx, taskText) {
+  if (!isAdmin(ctx)) return ctx.reply("Admin only.");
+  const prompt = String(taskText || "").trim();
+  if (!prompt) {
+    pendingAiPrompts.set(String(ctx.from.id), String(ctx.chat.id));
+    return ctx.reply("আমি প্রস্তুত। এখন তোমার কাজটি বাংলায় লিখে পাঠাও।\\nউদাহরণ: একটি সম্পূর্ণ Android Chat App তৈরি করো Java দিয়ে।\\n\\nআমি প্রথমে কাজের পরিকল্পনা তৈরি করব; এখনো নিজে থেকে কোড লিখে বা সার্ভারে পরিবর্তন করে execute করব না।");
   }
-  await ctx.reply("AI is preparing a plan. This can take a few seconds...");
+  pendingAiPrompts.delete(String(ctx.from.id));
+  if (!aiBrain.isConfigured()) {
+    return ctx.reply("AI Provider configured নেই। /providers দিয়ে status দেখো। Railway Variables-এ provider API key এবং model name থাকতে হবে। API key কখনো Telegram-এ পাঠাবে না।");
+  }
+  if (prompt.length < 8 || prompt.length > 4000) {
+    return ctx.reply("কাজের বর্ণনা ৮ থেকে ৪০০০ অক্ষরের মধ্যে পাঠাও।");
+  }
+  await ctx.reply("AI তোমার নির্দেশ বুঝে পরিকল্পনা তৈরি করছে। একটু অপেক্ষা করো...");
   try {
-    const plan = await aiBrain.createPlan({ telegramId: String(ctx.from.id), taskText });
+    const plan = await aiBrain.createPlan({ telegramId: String(ctx.from.id), taskText: prompt });
     const lines = [
-      "AI plan #" + plan.id + " — Pending admin review",
+      "AI Plan #" + plan.id + " — Admin review pending",
       "",
       plan.title,
       plan.summary,
       "",
       ...plan.steps.map((step, index) =>
         (index + 1) + ". " + step.title + " [" + step.risk.toUpperCase() + "]" +
-        "\n" + step.description +
-        (step.requiresApproval ? "\nApproval required" : "\nNo approval flag")
+        "\\n" + step.description +
+        (step.requiresApproval ? "\\nApproval required" : "\\nNo approval flag")
       ),
       "",
-      "Planning only: no browser, email, Muse account, reward, or external action has been executed.",
-      "View saved plans with /plans."
+      "এটি এখন শুধু পরিকল্পনা। কোনো Android project তৈরি, file লেখা, command চালানো বা deploy করা হয়নি।",
+      "Saved plans দেখতে /plans পাঠাও।"
     ];
-    await ctx.reply(lines.join("\n").slice(0, MAX_MESSAGE_LENGTH));
+    await ctx.reply(lines.join("\\n").slice(0, MAX_MESSAGE_LENGTH));
   } catch (error) {
     console.error("[ai-brain] Planning failed:", error.message);
-    await ctx.reply("AI could not prepare the plan: " + error.message.slice(0, 500));
+    await ctx.reply("AI উত্তর তৈরি করতে পারেনি: " + error.message.slice(0, 500) + "\\n/providers এবং /testproviders দিয়ে AI connection পরীক্ষা করো।");
   }
+}
+
+for (const command of ["ai", "ask", "plan"]) {
+  bot.command(command, async (ctx) => {
+    const taskText = ctx.message.text.replace(new RegExp("^\\\\/" + command + "(?:@\\\\w+)?\\\\s*", "i"), "").trim();
+    return handleAiPrompt(ctx, taskText);
+  });
+}
+
+bot.on("text", async (ctx, next) => {
+  const userId = String(ctx.from?.id || "");
+  if (!isAdmin(ctx) || pendingAiPrompts.get(userId) !== String(ctx.chat?.id)) return next();
+  if (ctx.message.text.startsWith("/")) return next();
+  return handleAiPrompt(ctx, ctx.message.text);
 });
 
 bot.command("providers", async (ctx) => {
