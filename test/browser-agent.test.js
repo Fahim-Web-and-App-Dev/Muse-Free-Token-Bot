@@ -56,9 +56,19 @@ test("builds a fixed Playwright command with action arguments safely quoted", ()
   assert.match(command, /require\("playwright"\)/);
   assert.match(command, /https:\/\/example\.com/);
   assert.match(command, /getByLabel/);
-  assert.ok(command.length < 10000);
+  assert.ok(command.length <= 1500);
 });
 
 test("rejects overly long URLs before building a command", () => {
   assert.throws(() => buildInspectCommand("https://example.com/" + "a".repeat(600)), /URL must be/);
+});
+
+
+test("keeps click, type and scroll commands under the InstaBox 1500-character limit", () => {
+  for (const input of [
+    "https://example.com",
+    "click https://example.com | Learn more",
+    "type https://example.com | Search | hello world",
+    "scroll https://example.com | 600"
+  ]) assert.ok(buildInspectCommand(input).length <= 1500, input);
 });
