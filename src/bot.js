@@ -451,7 +451,7 @@ async function handleAiPrompt(ctx, taskText) {
 
 for (const command of ["ai", "ask", "plan"]) {
   bot.command(command, async (ctx) => {
-    const taskText = ctx.message.text.replace(new RegExp("^\\\\/" + command + "(?:@\\\\w+)?\\\\s*", "i"), "").trim();
+    const taskText = ctx.message.text.replace(new RegExp("^/" + command + "(?:@\\w+)?\\s*", "i"), "").trim();
     return handleAiPrompt(ctx, taskText);
   });
 }
