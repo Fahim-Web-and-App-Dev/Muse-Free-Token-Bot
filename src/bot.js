@@ -11,6 +11,7 @@ const { createWorker } = require("./automation/worker");
 const { createAiBrain } = require("./automation/ai-brain");
 const { createInstaboxClient, isObviouslyDestructive } = require("./automation/instabox-client");
 const { buildInspectCommand } = require("./automation/browser-agent");
+const { parseNaturalCommand } = require("./automation/natural-command");
 const { createDashboard } = require("./web/dashboard");
 
 const BOT_TOKEN = process.env.BOT_TOKEN;
@@ -305,6 +306,26 @@ bot.command("boxls", async (ctx) => {
     console.error("[instabox] Machine listing failed:", error.message);
     return ctx.reply("Could not list InstaBox machines: " + error.message.slice(0, 350));
   }
+});
+
+bot.command("run", async (ctx) => {
+  if (!isAdmin(ctx)) return ctx.reply("Admin only.");
+  if (!instabox.isConfigured()) return ctx.reply("InstaBox is not configured in Railway Variables.");
+  const request = ctx.message.text.replace(/^\\/run(?:@\\w+)?\\s*/i, "").trim();
+  let parsed;
+  try { parsed = parseNaturalCommand(request); }
+  catch (error) { return ctx.reply(error.message); }
+  const token = randomUUID().replaceAll("-", "");
+  pendingBoxCommands.set(token, {
+    command: parsed.command, telegramId: String(ctx.from.id),
+    chatId: String(ctx.chat.id), createdAt: Date.now()
+  });
+  const keyboard = Markup.inlineKeyboard([[
+    Markup.button.callback("▶️ Run task", "ibx:run:" + token),
+    Markup.button.callback("Cancel", "ibx:cancel:" + token)
+  ]]);
+  return ctx.reply("কাজ: " + parsed.description + "\\nমেশিন: dev-box-server\\nনির্ধারিত কমান্ড: " + parsed.command +
+    "\\n\\nচালাতে নিশ্চিত করুন। এটি শুধু অনুমোদিত preset কমান্ড চালাবে।", keyboard);
 });
 
 bot.command("box", async (ctx) => {
