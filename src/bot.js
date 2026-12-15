@@ -134,6 +134,7 @@ function helpText() {
     "/cancel — cancel a request while it is submitted",
     "/tasks — view your automation task records",
     "/browser https://example.com — open and inspect a website on InstaBox (admin only)",
+    "/run কাজ — run a supported Bangla/English task on InstaBox (admin only; confirmation required)",
     "/ai or /ask — create an AI implementation plan",
     "/approve PLAN_ID — approve source-file generation on InstaBox",
     "/reject PLAN_ID — reject a pending AI plan",
