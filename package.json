@@ -6,7 +6,7 @@
   "main": "src/bot.js",
   "scripts": {
     "start": "node src/bot.js",
-    "check": "node --check src/automation/ai-brain.js && node --check src/automation/instabox-client.js && node --check src/automation/task-manager.js && node --check src/automation/worker.js && node --check src/bot.js && node --check src/automation/task-manager.js && node --check src/automation/ai-brain.js && node --check src/automation/ai-providers.js && node --check src/automation/worker.js && node --check src/web/dashboard.js && node --check src/automation/instabox-client.js",
+    "check": "node --check src/bot.js && node --check src/automation/task-manager.js && node --check src/automation/ai-brain.js && node --check src/automation/ai-providers.js && node --check src/automation/worker.js && node --check src/web/dashboard.js && node --check src/automation/instabox-client.js",
     "test": "node --test"
   },
   "engines": {
