@@ -2,12 +2,14 @@ require("dotenv").config();
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { randomUUID } = require("node:crypto");
 const http = require("node:http");
 const Database = require("better-sqlite3");
 const { Telegraf, Markup } = require("telegraf");
 const { createTaskManager, ALLOWED_TASK_TYPES } = require("./automation/task-manager");
 const { createWorker } = require("./automation/worker");
 const { createAiBrain } = require("./automation/ai-brain");
+const { createInstaboxClient, isObviouslyDestructive } = require("./automation/instabox-client");
 const { createDashboard } = require("./web/dashboard");
 
 const BOT_TOKEN = process.env.BOT_TOKEN;
@@ -67,6 +69,9 @@ const bot = new Telegraf(BOT_TOKEN, {
   handlerTimeout: 30_000,
   telegram: { webhookReply: false }
 });
+
+const instabox = createInstaboxClient();
+const pendingBoxCommands = new Map();
 
 let botStarted = false;
 let shuttingDown = false;
@@ -233,6 +238,110 @@ bot.command("tasks", async (ctx) => {
     "#" + row.id + " | " + row.task_type + " | " + row.status + "\n" + row.created_at
   ).join("\n\n");
   return ctx.reply(message.slice(0, MAX_MESSAGE_LENGTH));
+});
+
+bot.command("boxstatus", async (ctx) => {
+  if (!isAdmin(ctx)) return ctx.reply("Admin only.");
+  if (!instabox.isConfigured()) {
+    return ctx.reply("InstaBox is not configured yet. Add INSTABOX_API_KEY and INSTABOX_MACHINE_NAME in Railway Variables.");
+  }
+  try {
+    const machine = await instabox.getMachine();
+    return ctx.reply([
+      "InstaBox machine",
+      "Name: " + machine.name,
+      "ID: " + machine.id,
+      "Status: " + machine.status,
+      machine.region ? "Region: " + machine.region : null,
+      machine.vcpus ? "CPU: " + machine.vcpus + " vCPU" : null,
+      machine.memoryMiB ? "Memory: " + machine.memoryMiB + " MiB" : null
+    ].filter(Boolean).join("\n"));
+  } catch (error) {
+    console.error("[instabox] Status check failed:", error.message);
+    return ctx.reply("Could not read InstaBox machine: " + error.message.slice(0, 350));
+  }
+});
+
+bot.command("boxls", async (ctx) => {
+  if (!isAdmin(ctx)) return ctx.reply("Admin only.");
+  if (!instabox.isConfigured()) return ctx.reply("InstaBox is not configured in Railway Variables.");
+  try {
+    const machines = await instabox.listMachines();
+    if (!machines.length) return ctx.reply("No InstaBox machines were returned.");
+    return ctx.reply(("InstaBox machines\n\n" + machines.map((machine) =>
+      machine.name + " | " + machine.status + "\nID: " + machine.id
+    ).join("\n\n")).slice(0, MAX_MESSAGE_LENGTH));
+  } catch (error) {
+    console.error("[instabox] Machine listing failed:", error.message);
+    return ctx.reply("Could not list InstaBox machines: " + error.message.slice(0, 350));
+  }
+});
+
+bot.command("box", async (ctx) => {
+  if (!isAdmin(ctx)) return ctx.reply("Admin only.");
+  if (!instabox.isConfigured()) {
+    return ctx.reply("InstaBox is not configured. Add INSTABOX_API_KEY and INSTABOX_MACHINE_NAME in Railway Variables.");
+  }
+  const command = ctx.message.text.replace(/^\/box(?:@\w+)?\s*/i, "").trim();
+  if (!command) {
+    return ctx.reply("Usage: /box pwd\nEvery Linux command requires a confirmation tap before it runs on dev-box-server.");
+  }
+  if (command.length > 1500) return ctx.reply("Command is too long (maximum 1500 characters).");
+  if (isObviouslyDestructive(command)) {
+    return ctx.reply("This command matches a blocked high-risk pattern and was not queued. Use the InstaBox dashboard for deliberate machine recovery or disk-level operations.");
+  }
+  const token = randomUUID().replaceAll("-", "");
+  pendingBoxCommands.set(token, {
+    command,
+    telegramId: String(ctx.from.id),
+    chatId: String(ctx.chat.id),
+    createdAt: Date.now()
+  });
+  const keyboard = Markup.inlineKeyboard([[
+    Markup.button.callback("▶️ Run on dev-box-server", "ibx:run:" + token),
+    Markup.button.callback("Cancel", "ibx:cancel:" + token)
+  ]]);
+  return ctx.reply(
+    "Command needs your confirmation\n\nMachine: dev-box-server\nCommand:\n" + command +
+    "\n\nOnly tap Run if you understand the command and its effects. Shell commands can change or delete files.",
+    keyboard
+  );
+});
+
+bot.action(/^ibx:(run|cancel):([a-f0-9]{32})$/, async (ctx) => {
+  if (!isAdmin(ctx)) return ctx.answerCbQuery("Admin only.", { show_alert: true });
+  const action = ctx.match[1];
+  const token = ctx.match[2];
+  const pending = pendingBoxCommands.get(token);
+  if (!pending || pending.telegramId !== String(ctx.from.id) || pending.chatId !== String(ctx.chat?.id)) {
+    return ctx.answerCbQuery("This confirmation is expired or belongs to another chat.", { show_alert: true });
+  }
+  if (Date.now() - pending.createdAt > 90_000) {
+    pendingBoxCommands.delete(token);
+    return ctx.answerCbQuery("Confirmation expired. Send /box again.", { show_alert: true });
+  }
+  pendingBoxCommands.delete(token);
+  if (action === "cancel") {
+    await ctx.answerCbQuery("Cancelled.");
+    return ctx.editMessageText("InstaBox command cancelled.");
+  }
+  await ctx.answerCbQuery("Running command...");
+  await ctx.editMessageText("Running on dev-box-server:\n" + pending.command);
+  try {
+    const result = await instabox.exec(pending.command, 60);
+    const sections = [
+      "InstaBox command finished",
+      "Exit code: " + (result.exitCode === null ? "not reported" : result.exitCode),
+      result.stdout ? "\nSTDOUT\n" + result.stdout : "",
+      result.stderr ? "\nSTDERR\n" + result.stderr : "",
+      result.truncated ? "\n(Output was truncated by InstaBox.)" : "",
+      (!result.stdout && !result.stderr) ? "\n(No output.)" : ""
+    ];
+    await ctx.reply(sections.join("\n").slice(0, MAX_MESSAGE_LENGTH));
+  } catch (error) {
+    console.error("[instabox] Command execution failed:", error.message);
+    await ctx.reply("InstaBox command failed: " + error.message.slice(0, 500));
+  }
 });
 
 bot.command("orders", async (ctx) => {
