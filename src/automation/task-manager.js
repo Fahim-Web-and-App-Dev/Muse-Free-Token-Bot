@@ -5,7 +5,8 @@ const ALLOWED_TASK_TYPES = new Set([
   "manual_account_review",
   "database_integrity_check",
   "request_summary",
-  "cleanup_old_tasks"
+  "cleanup_old_tasks",
+  "ai_plan_execution"
 ]);
 
 const TERMINAL_STATUSES = new Set(["completed", "failed", "cancelled"]);
