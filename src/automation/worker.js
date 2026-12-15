@@ -47,10 +47,18 @@ function createWorker({ db, taskManager, executeAiPlan, notifyTaskResult }) {
       }
       taskManager.complete(task.id, result);
       console.log("[worker] Task #" + task.id + " completed: " + result);
+      if(typeof notifyTaskResult==="function"){
+        try{await notifyTaskResult(task.telegram_id,"Automation task #"+task.id+" completed.\n"+String(result).slice(0,3000));}
+        catch(error){console.warn("[worker] Completion notification failed:",error.message);}
+      }
     } catch (error) {
       if (task) {
         taskManager.fail(task.id, error.message);
         console.error("[worker] Task #" + task.id + " failed:", error.message);
+        if(typeof notifyTaskResult==="function"){
+          try{await notifyTaskResult(task.telegram_id,"Automation task #"+task.id+" failed: "+String(error.message).slice(0,1500));}
+          catch(notificationError){console.warn("[worker] Failure notification failed:",notificationError.message);}
+        }
       } else {
         console.error("[worker] Queue poll failed:", error);
       }
