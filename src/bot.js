@@ -325,8 +325,8 @@ bot.command("run", async (ctx) => {
     Markup.button.callback("▶️ Run task", "ibx:run:" + token),
     Markup.button.callback("Cancel", "ibx:cancel:" + token)
   ]]);
-  return ctx.reply("কাজ: " + parsed.description + "\\nমেশিন: dev-box-server\\nনির্ধারিত কমান্ড: " + parsed.command +
-    "\\n\\nচালাতে নিশ্চিত করুন। এটি শুধু অনুমোদিত preset কমান্ড চালাবে।", keyboard);
+  return ctx.reply("কাজ: " + parsed.description + "\nমেশিন: dev-box-server\nনির্ধারিত কমান্ড: " + parsed.command +
+    "\n\nচালাতে নিশ্চিত করুন। এটি শুধু অনুমোদিত preset কমান্ড চালাবে।", keyboard);
 });
 
 bot.command("box", async (ctx) => {
