@@ -18,7 +18,7 @@ function validateBrowserUrl(value) {
   if (url.username || url.password) {
     throw new Error("URLs containing embedded usernames or passwords are not allowed.");
   }
-  const hostname = url.hostname.toLowerCase().replace(/^\\[|\\]$/g, "");
+  const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
   if (hostname === "localhost" || hostname.endsWith(".localhost") ||
       hostname.endsWith(".local") || hostname.endsWith(".internal")) {
     throw new Error("Local and internal network addresses are not allowed.");
@@ -68,12 +68,12 @@ function parseBrowserRequest(input) {
     if (parts.length !== 3 || parts[1].length > 100 || parts[2].length > 300) {
       throw new Error("Type usage: /browser type URL | field label | text (maximum 300 characters).");
     }
-    if (SENSITIVE_FIELD_PATTERN.test(parts[1]) || /^\\d{4,8}$/.test(parts[2])) {
+    if (SENSITIVE_FIELD_PATTERN.test(parts[1]) || /^\d{4,8}$/.test(parts[2])) {
       throw new Error("Password, OTP, verification codes, and authentication tokens must never be entered through Telegram.");
     }
     return { mode, url, field: parts[1], value: parts[2] };
   }
-  if (parts.length !== 2 || !/^-?\\d{1,4}$/.test(parts[1])) {
+  if (parts.length !== 2 || !/^-?\d{1,4}$/.test(parts[1])) {
     throw new Error("Scroll usage: /browser scroll URL | pixels (between -2000 and 2000).");
   }
   const pixels = Number(parts[1]);
@@ -116,7 +116,7 @@ function buildInspectCommand(input) {
     'await page.evaluate(pixels=>window.scrollBy(0,pixels),action.pixels);actionResult="Scrolled "+action.pixels+" pixels";',
     '}',
     '}',
-    'const text=await page.locator("body").innerText({timeout:5000}).catch(()=> "");',
+    'const bodyText=await page.locator("body").innerText({timeout:5000}).catch(()=> "");const text="Action: "+actionResult+"\n\n"+bodyText;',
     'console.log(JSON.stringify({title:await page.title(),url:page.url(),text:text.slice(0,2200),action:actionResult,session:"temporary"}));',
     '}finally{await browser.close();}})().catch(error=>{console.error(error.message);process.exit(1)});'
   ].join("");
