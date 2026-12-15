@@ -312,7 +312,7 @@ bot.command("boxls", async (ctx) => {
 bot.command("run", async (ctx) => {
   if (!isAdmin(ctx)) return ctx.reply("Admin only.");
   if (!instabox.isConfigured()) return ctx.reply("InstaBox is not configured in Railway Variables.");
-  const request = ctx.message.text.replace(/^\\/run(?:@\\w+)?\\s*/i, "").trim();
+  const request = ctx.message.text.replace(/^\/run(?:@\w+)?\s*/i, "").trim();
   let parsed;
   try { parsed = parseNaturalCommand(request); }
   catch (error) { return ctx.reply(error.message); }
