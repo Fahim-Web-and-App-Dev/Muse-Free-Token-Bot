@@ -10,6 +10,7 @@ const { createTaskManager, ALLOWED_TASK_TYPES } = require("./automation/task-man
 const { createWorker } = require("./automation/worker");
 const { createAiBrain } = require("./automation/ai-brain");
 const { createInstaboxClient, isObviouslyDestructive } = require("./automation/instabox-client");
+const { buildInspectCommand } = require("./automation/browser-agent");
 const { createDashboard } = require("./web/dashboard");
 
 const BOT_TOKEN = process.env.BOT_TOKEN;
@@ -72,6 +73,7 @@ const bot = new Telegraf(BOT_TOKEN, {
 
 const instabox = createInstaboxClient();
 const pendingBoxCommands = new Map();
+const pendingBrowserCommands = new Map();
 
 async function executeAiPlan({planId,telegramId,onProgress}) {
   const saved=aiBrain.get(planId);
@@ -130,6 +132,7 @@ function helpText() {
     "/status — view your latest request",
     "/cancel — cancel a request while it is submitted",
     "/tasks — view your automation task records",
+    "/browser https://example.com — open and inspect a website on InstaBox (admin only)",
     "/ai or /ask — create an AI implementation plan",
     "/approve PLAN_ID — approve source-file generation on InstaBox",
     "/reject PLAN_ID — reject a pending AI plan",
@@ -368,6 +371,73 @@ bot.action(/^ibx:(run|cancel):([a-f0-9]{32})$/, async (ctx) => {
   } catch (error) {
     console.error("[instabox] Command execution failed:", error.message);
     await ctx.reply("InstaBox command failed: " + error.message.slice(0, 500));
+  }
+});
+
+bot.command("browser", async (ctx) => {
+  if (!isAdmin(ctx)) return ctx.reply("Admin only.");
+  if (!instabox.isConfigured()) return ctx.reply("InstaBox is not configured in Railway Variables.");
+  const url = ctx.message.text.replace(/^\/browser(?:@\w+)?\s*/i, "").trim();
+  if (!url) return ctx.reply("Usage: /browser https://example.com\nThis first Browser Agent version opens a public website and returns its title and visible text.");
+  let command;
+  try { command = buildInspectCommand(url); }
+  catch (error) { return ctx.reply("Website URL rejected: " + error.message); }
+  const token = randomUUID().replaceAll("-", "");
+  pendingBrowserCommands.set(token, {
+    command, url, telegramId: String(ctx.from.id), chatId: String(ctx.chat.id), createdAt: Date.now()
+  });
+  const keyboard = Markup.inlineKeyboard([[
+    Markup.button.callback("🌐 Open website", "mbr:run:" + token),
+    Markup.button.callback("Cancel", "mbr:cancel:" + token)
+  ]]);
+  return ctx.reply(
+    "Browser action needs your confirmation\n\nMachine: dev-box-server\nWebsite: " + url +
+    "\n\nThis opens a fresh temporary browser session and reads the page. It does not log in or save cookies.",
+    keyboard
+  );
+});
+
+bot.action(/^mbr:(run|cancel):([a-f0-9]{32})$/, async (ctx) => {
+  if (!isAdmin(ctx)) return ctx.answerCbQuery("Admin only.", { show_alert: true });
+  const action = ctx.match[1];
+  const token = ctx.match[2];
+  const pending = pendingBrowserCommands.get(token);
+  if (!pending || pending.telegramId !== String(ctx.from.id) || pending.chatId !== String(ctx.chat?.id)) {
+    return ctx.answerCbQuery("This Browser confirmation is expired or belongs to another chat.", { show_alert: true });
+  }
+  if (Date.now() - pending.createdAt > 90_000) {
+    pendingBrowserCommands.delete(token);
+    return ctx.answerCbQuery("Confirmation expired. Send /browser again.", { show_alert: true });
+  }
+  pendingBrowserCommands.delete(token);
+  if (action === "cancel") {
+    await ctx.answerCbQuery("Cancelled.");
+    return ctx.editMessageText("Browser action cancelled.");
+  }
+  await ctx.answerCbQuery("Opening website...");
+  await ctx.editMessageText("Opening on dev-box-server:\n" + pending.url);
+  try {
+    const result = await instabox.exec(pending.command, 45);
+    if (result.exitCode !== 0) {
+      const detail = (result.stderr || result.stdout || "Browser command failed.").slice(0, 1800);
+      return ctx.reply("Browser action failed (exit " + result.exitCode + "):\n" + detail);
+    }
+    let page;
+    try { page = JSON.parse(result.stdout); }
+    catch { return ctx.reply("Browser opened, but the page summary could not be parsed:\n" + result.stdout.slice(0, 1800)); }
+    return ctx.reply([
+      "Browser inspection completed",
+      "Title: " + String(page.title || "(no title)").slice(0, 250),
+      "URL: " + String(page.url || pending.url).slice(0, 500),
+      "",
+      "Visible page text:",
+      String(page.text || "(no visible text)").slice(0, 2200),
+      "",
+      "Session: temporary; cookies were not saved."
+    ].join("\n").slice(0, MAX_MESSAGE_LENGTH));
+  } catch (error) {
+    console.error("[browser-agent] Website inspection failed:", error.message);
+    return ctx.reply("Browser action failed: " + error.message.slice(0, 500));
   }
 });
 
