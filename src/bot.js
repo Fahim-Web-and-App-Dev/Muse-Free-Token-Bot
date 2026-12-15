@@ -64,7 +64,7 @@ const aiBrain = createAiBrain({ db });
 const recoveredTaskCount = taskManager.recoverStaleRunningTasks();
 if (recoveredTaskCount > 0) console.log("[automation] Re-queued " + recoveredTaskCount + " stale task(s).");
 const dashboard = createDashboard({ db, taskManager, adminIds: ADMIN_IDS, notifyUser: (telegramId, message) => bot.telegram.sendMessage(telegramId, message) });
-const worker = createWorker({ db, taskManager });
+let worker;
 const bot = new Telegraf(BOT_TOKEN, {
   handlerTimeout: 30_000,
   telegram: { webhookReply: false }
@@ -72,6 +72,28 @@ const bot = new Telegraf(BOT_TOKEN, {
 
 const instabox = createInstaboxClient();
 const pendingBoxCommands = new Map();
+
+async function executeAiPlan({planId,telegramId,onProgress}) {
+  const saved=aiBrain.get(planId);
+  if(!saved||String(saved.telegram_id)!==String(telegramId)||saved.status!=="approved") throw new Error("Approved AI plan was not found for this admin.");
+  if(!instabox.isConfigured()) throw new Error("InstaBox is not configured; no files were written.");
+  const machine=await instabox.getMachine();
+  if(String(machine.status).toLowerCase()!=="running") throw new Error("InstaBox machine is not running; status: "+machine.status);
+  const workspace="/data/ai-agent/plan-"+planId, created=[];
+  await onProgress("AI execution started for plan #"+planId+". Workspace: "+workspace);
+  for(let i=0;i<saved.plan.steps.length;i++){
+    const step=saved.plan.steps[i];
+    await onProgress("Plan #"+planId+" — generating files for step "+(i+1)+"/"+saved.plan.steps.length+": "+step.title);
+    const generated=await aiBrain.generateFilesForStep({taskText:saved.task_text,plan:saved.plan,step,existingFiles:created.map(x=>x.path)});
+    for(const file of generated){const result=await instabox.writeFile({workspace,relativePath:file.path,content:file.content});created.push({path:file.path,bytes:result.bytes});}
+  }
+  const unique=Array.from(new Map(created.map(x=>[x.path,x])).values());
+  return "Created "+unique.length+" project file(s) in "+workspace+":\n"+unique.map(x=>"- "+x.path+" ("+x.bytes+" bytes)").join("\n")+"\n\nNo build, tests, external API calls, or deployment were run.";
+}
+worker=createWorker({db,taskManager,executeAiPlan,notifyTaskResult:async(id,message)=>{
+  try{await bot.telegram.sendMessage(id,String(message).slice(0,MAX_MESSAGE_LENGTH));}
+  catch(error){console.warn("[worker] Progress notification failed:",error.message);}
+}});
 
 let botStarted = false;
 let shuttingDown = false;
@@ -108,7 +130,9 @@ function helpText() {
     "/status — view your latest request",
     "/cancel — cancel a request while it is submitted",
     "/tasks — view your automation task records",
-    "/ai or /ask — send a task to the AI planner (planning only)",
+    "/ai or /ask — create an AI implementation plan",
+    "/approve PLAN_ID — approve source-file generation on InstaBox",
+    "/reject PLAN_ID — reject a pending AI plan",
     "/plan TASK — create a task plan",
     "/providers and /testproviders — check AI provider configuration",
     "/help — show this help",
@@ -439,7 +463,8 @@ async function handleAiPrompt(ctx, taskText) {
         (step.requiresApproval ? "\\nApproval required" : "\\nNo approval flag")
       ),
       "",
-      "এটি এখন শুধু পরিকল্পনা। কোনো Android project তৈরি, file লেখা, command চালানো বা deploy করা হয়নি।",
+      "এটি এখনো শুধু পরিকল্পনা। execute করতে /approve " + plan.id + " পাঠাও।",
+      "অনুমোদনের পর AI source files তৈরি করে InstaBox-এ রাখবে; build/test/deploy আলাদা অনুমতি ছাড়া হবে না।",
       "Saved plans দেখতে /plans পাঠাও।"
     ];
     await ctx.reply(lines.join("\\n").slice(0, MAX_MESSAGE_LENGTH));
@@ -491,6 +516,32 @@ bot.command("testproviders", async (ctx) => {
     console.error("[ai-brain] Provider test failed:", error.message);
     return ctx.reply("Could not complete provider tests: " + String(error.message).slice(0, 300));
   }
+});
+
+bot.command("approve", async (ctx) => {
+  if(!isAdmin(ctx)) return ctx.reply("Admin only.");
+  const planId=Number(ctx.message.text.split(/\s+/)[1]);
+  if(!Number.isInteger(planId)||planId<1) return ctx.reply("ব্যবহার: /approve PLAN_ID");
+  const plan=aiBrain.get(planId);
+  if(!plan||String(plan.telegram_id)!==String(ctx.from.id)) return ctx.reply("এই ID-তে তোমার কোনো AI plan পাওয়া যায়নি।");
+  if(plan.status!=="pending_review") return ctx.reply("Plan #"+planId+" এখন "+plan.status+" অবস্থায় আছে।");
+  if(!instabox.isConfigured()) return ctx.reply("InstaBox configured নেই। কোনো task queue করা হয়নি।");
+  try{
+    const task=db.transaction(()=>{
+      const changed=db.prepare("UPDATE agent_plans SET status='approved', reviewed_at=CURRENT_TIMESTAMP WHERE id=? AND telegram_id=? AND status='pending_review'").run(planId,String(ctx.from.id)).changes;
+      if(changed!==1) throw new Error("Plan was already reviewed.");
+      return taskManager.enqueue({telegramId:String(ctx.from.id),taskType:"ai_plan_execution",payload:{planId}});
+    })();
+    await ctx.reply("Plan #"+planId+" approved and queued. Queue task: #"+task.id+"\nAI source files will be created in /data/ai-agent/plan-"+planId+" on dev-box-server. No build, test, external integration, or deployment will run.");
+  }catch(error){console.error("[ai-execution] Approval failed:",error.message);await ctx.reply("Approve করা যায়নি: "+error.message.slice(0,250));}
+});
+
+bot.command("reject", async (ctx) => {
+  if(!isAdmin(ctx)) return ctx.reply("Admin only.");
+  const planId=Number(ctx.message.text.split(/\s+/)[1]);
+  if(!Number.isInteger(planId)||planId<1) return ctx.reply("ব্যবহার: /reject PLAN_ID");
+  const changed=db.prepare("UPDATE agent_plans SET status='rejected', reviewed_at=CURRENT_TIMESTAMP WHERE id=? AND telegram_id=? AND status='pending_review'").run(planId,String(ctx.from.id)).changes;
+  return ctx.reply(changed===1?"Plan #"+planId+" rejected.":"Pending plan not found.");
 });
 
 bot.command("plans", async (ctx) => {
