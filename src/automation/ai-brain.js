@@ -43,6 +43,27 @@ function parsePlan(text) {
   return { title, summary, steps };
 }
 
+function parseGeneratedFiles(text) {
+  let value;
+  try { value = JSON.parse(text); } catch {
+    const match = text.match(/\{[\s\S]*\}/);
+    if (!match) throw new Error("AI returned an invalid file bundle.");
+    value = JSON.parse(match[0]);
+  }
+  if (!value || typeof value !== "object" || !Array.isArray(value.files) || value.files.length < 1 || value.files.length > 12) throw new Error("AI file bundle must contain 1-12 files.");
+  const allowed = new Set([".java",".xml",".gradle",".kts",".json",".md",".properties",".txt",".js",".ts",".html",".css",".yml",".yaml",".gitignore",".pro",".sh",".sql",".kt"]);
+  let total=0; const seen=new Set();
+  return value.files.map(file => {
+    const path=String(file.path||"").trim(), content=String(file.content??"");
+    const parts=path.split("/"), leaf=parts.at(-1)||"", ext=leaf.startsWith(".")?leaf:leaf.slice(leaf.lastIndexOf("."));
+    if(!path||path.length>180||path.startsWith("/")||path.includes("\\")||parts.some(x=>!x||x==="."||x==="..")||!/^[A-Za-z0-9._/-]+$/.test(path)||!allowed.has(ext.toLowerCase())) throw new Error("Unsafe or unsupported generated path: "+path.slice(0,100));
+    if(seen.has(path)) throw new Error("Duplicate generated path: "+path);
+    if(content.length>40000) throw new Error("Generated file exceeds 40 KB: "+path);
+    total+=content.length; if(total>120000) throw new Error("Generated bundle exceeds 120 KB.");
+    seen.add(path); return {path,content};
+  });
+}
+
 function createAiBrain({ db, apiKey, model, fetchImpl = globalThis.fetch, env = process.env }) {
   if (!db) throw new TypeError("A database connection is required.");
   if (typeof fetchImpl !== "function") throw new TypeError("Fetch is not available.");
@@ -164,6 +185,23 @@ function createAiBrain({ db, apiKey, model, fetchImpl = globalThis.fetch, env = 
       const inserted = insertPlan.run(String(telegramId), task, JSON.stringify(plan));
       return { id: Number(inserted.lastInsertRowid), status: "pending_review", provider: selectedProvider, ...plan };
     },
+    async generateFilesForStep({ taskText, plan, step, existingFiles = [] }) {
+      const providers=getProviders();
+      if(!providers.length) throw new Error("No AI provider is configured.");
+      const instructions=[
+        "You are a careful software implementation agent. Generate source files for exactly the supplied project task and current plan step.",
+        "Return JSON only: {files:[{path:string,content:string}]}.",
+        "Paths must be relative, never absolute, never contain .., and use text source/config/document files only.",
+        "Never generate secrets, malware, credential theft, stealth, persistence, or destructive scripts.",
+        "Do not output shell commands or claim to have built, tested, run, or deployed anything.",
+        "Generate complete useful files. At most 12 files and 120 KB total. Use placeholders for credentials."
+      ].join("\n");
+      const input=JSON.stringify({originalTask:String(taskText).slice(0,4000),projectPlan:{title:plan.title,summary:plan.summary},currentStep:{title:step.title,description:step.description},filesAlreadyCreated:existingFiles.slice(-80)});
+      let outputText="";
+      for(const provider of providers){try{outputText=await requestProvider(provider,{instructions,input,env,fetchImpl});if(outputText)break;}catch(error){console.warn("[ai-executor] Provider failed:",provider.name,error.message);}}
+      if(!outputText) throw new Error("All configured AI providers failed to generate files.");
+      return parseGeneratedFiles(outputText);
+    },
     get(id) {
       const row = getPlan.get(Number(id));
       if (!row) return null;
@@ -176,4 +214,4 @@ function createAiBrain({ db, apiKey, model, fetchImpl = globalThis.fetch, env = 
   };
 }
 
-module.exports = { createAiBrain, parsePlan, extractOutputText };
+module.exports = { createAiBrain, parsePlan, parseGeneratedFiles, extractOutputText };
